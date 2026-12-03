@@ -67,6 +67,19 @@
     max-height: 64%; overflow-y: auto; touch-action: pan-y;
   }
   .note { color: var(--dim); font-size: 12px; }
+  #more { display: contents; }
+  #panel:not(.more) #more { display: none; }
+  #bMore { height: 34px; border-radius: 10px; color: var(--dim); font-size: 13px; font-weight: 600;
+           background: rgba(255,255,255,.05); }
+  #bMore:active { background: rgba(255,255,255,.14); }
+  /* Pendant qu'on déplace / zoome l'image : les menus s'effacent */
+  .bar, #bView { transition: opacity .18s, background-color .18s; }
+  body.gesturing .bar, body.gesturing #bView { opacity: .08; pointer-events: none; }
+  /* Pendant qu'on fait glisser un curseur : seul ce curseur reste visible */
+  body.sliding #panel { background: transparent; border-color: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  body.sliding #panel > :not(.active), body.sliding #more > :not(.active) { opacity: 0; }
+  body.sliding #top, body.sliding #bView { opacity: .08; }
+  .row.active { background: rgba(0,0,0,.45); border-radius: 12px; padding: 0 8px; }
   #bFocus { flex: none; width: 74px; height: 38px; padding: 0; font-size: 13px; }
   .row { display: flex; align-items: center; gap: 10px; }
   .row label { width: 96px; flex: none; color: var(--dim); font-size: 13px; }
@@ -196,6 +209,8 @@
     <input type="range" id="sZoom" min="-100" max="100" value="0">
     <output id="oZoom">100%</output>
   </div>
+  <button id="bMore" aria-expanded="false">Plus de réglages <span id="moreArrow">▾</span></button>
+  <div id="more">
   <div class="row" id="rowDetail">
     <label for="sDetail" id="lDetail">Contraste</label>
     <input type="range" id="sDetail" min="0" max="100" value="50">
@@ -225,6 +240,7 @@
     <button class="ib wide" id="bAuto">Recalage auto : non</button>
     <button class="ib full" id="bScale">Taille au recalage : fixe</button>
     <button class="ib full" id="bAna">Voir l'analyse du recalage</button>
+  </div>
   </div>
 </div>
 
@@ -266,11 +282,11 @@
   var st = {
     loaded: false, mode: 'color', opacity: 0.5, contrast: 50, detail: 50, light: 0, invert: false,
     tx: 0, ty: 0, scale: 1, rot: 0, flip: false, grid: false, locked: false,
-    facing: 'environment', torch: false, focusLock: false, focusDist: null, autoReg: false, analysis: false, regScale: false,
+    facing: 'environment', torch: false, focusLock: false, focusDist: null, autoReg: false, analysis: false, regScale: false, panelMore: false,
     view: 'both'                               // 'both' = superposé, 'cam' = caméra seule, 'img' = image seule
   };
   var SAVED = ['mode', 'opacity', 'contrast', 'detail', 'light', 'invert', 'tx', 'ty', 'scale', 'rot', 'flip', 'grid',
-               'facing', 'focusLock', 'focusDist', 'autoReg', 'regScale'];
+               'facing', 'focusLock', 'focusDist', 'autoReg', 'regScale', 'panelMore'];
 
   /* ---------- Mémoire (réglages + dernière image) ---------- */
   var KEY = 'ardessin.reglages', saveT = 0;
@@ -578,6 +594,7 @@
     if (st.locked || !st.loaded) return;
     try { stage.setPointerCapture(e.pointerId); } catch (_) {}
     pts[e.pointerId] = { x: e.clientX, y: e.clientY }; prev = gesture();
+    fadeMenus(true);
   });
   stage.addEventListener('pointermove', function (e) {
     if (!pts[e.pointerId] || st.locked) return;
@@ -592,11 +609,18 @@
     }
     st.tx = g.x + vx; st.ty = g.y + vy; prev = g; applyView();
   });
-  function up(e) { delete pts[e.pointerId]; prev = gesture(); }
+  function up(e) { delete pts[e.pointerId]; prev = gesture(); if (!Object.keys(pts).length) fadeMenus(false); }
+  var fadeT = 0;
+  function fadeMenus(on) {                         // menus effacés pendant le geste, de retour juste après
+    clearTimeout(fadeT);
+    if (on) document.body.classList.add('gesturing');
+    else fadeT = setTimeout(function () { document.body.classList.remove('gesturing'); }, 350);
+  }
   stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
   stage.addEventListener('wheel', function (e) {          // molette (test sur ordinateur)
     if (st.locked || !st.loaded) return;
     e.preventDefault(); st.scale = clampScale(st.scale * (e.deltaY < 0 ? 1.08 : 1 / 1.08)); applyView();
+    fadeMenus(true); fadeMenus(false);
   }, { passive: false });
   document.addEventListener('gesturestart', function (e) { e.preventDefault(); });   // bloque le zoom de page iOS
 
@@ -609,6 +633,10 @@
     $('sDetail').value = v; $('oDetail').textContent = v;
   }
   function syncUI() {                             // reflète l'état (restauré) dans les commandes
+    panel.classList.toggle('more', st.panelMore);
+    $('bMore').firstChild.nodeValue = st.panelMore ? 'Moins de réglages ' : 'Plus de réglages ';
+    $('moreArrow').textContent = st.panelMore ? '▴' : '▾';
+    $('bMore').setAttribute('aria-expanded', st.panelMore);
     $('bAuto').classList.toggle('on', st.autoReg);
     $('bScale').textContent = 'Taille au recalage : ' + (st.regScale ? 'libre' : 'fixe');
     $('bScale').classList.toggle('on', st.regScale);
@@ -955,6 +983,17 @@
     x.strokeText(t, 12, 140); x.fillText(t, 12, 140);
     clearTimeout(anaT); anaT = setTimeout(function () { c.style.display = 'none'; }, 4000);
   }
+  $('bMore').onclick = function () { st.panelMore = !st.panelMore; syncUI(); save(); };
+  var activeRow = null;
+  panel.addEventListener('pointerdown', function (e) {
+    if (e.target.type !== 'range') return;
+    activeRow = e.target.closest('.row'); activeRow.classList.add('active'); document.body.classList.add('sliding');
+  });
+  function endSlide() {
+    if (!activeRow) return;
+    activeRow.classList.remove('active'); activeRow = null; document.body.classList.remove('sliding');
+  }
+  document.addEventListener('pointerup', endSlide); document.addEventListener('pointercancel', endSlide);
   $('bScale').onclick = function () {
     st.regScale = !st.regScale; syncUI(); save();
     toast(st.regScale ? 'Le recalage peut aussi changer la taille (téléphone qui s’éloigne ou se rapproche)'
