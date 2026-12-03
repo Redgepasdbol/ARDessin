@@ -1,0 +1,932 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>AR Dessin</title>
+<style>
+  :root {
+    --bg: rgba(18, 18, 22, 0.82);
+    --line: rgba(255, 255, 255, 0.14);
+    --txt: #f3f3f5;
+    --dim: #a9a9b4;
+    --accent: #ffb020;
+    --accent-txt: #1a1200;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: #000; color: var(--txt);
+    font: 15px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    overscroll-behavior: none; touch-action: none;
+    -webkit-user-select: none; user-select: none;
+  }
+  #stage { position: fixed; inset: 0; overflow: hidden; touch-action: none; }
+  #cam { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
+  #cam.mirror { transform: scaleX(-1); }
+  #img {
+    position: absolute; left: 50%; top: 50%; transform-origin: center center;
+    pointer-events: none; display: none; will-change: transform, opacity;
+  }
+  #grid {
+    position: absolute; inset: 0; pointer-events: none; display: none;
+    background-image:
+      linear-gradient(rgba(255,255,255,.35) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,.35) 1px, transparent 1px);
+    background-size: 33.333% 33.333%;
+  }
+
+  button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+  .bar {
+    position: fixed; left: 0; right: 0; z-index: 10; display: flex; gap: 8px; align-items: center;
+    padding: 8px 10px; background: var(--bg);
+    -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  }
+  #top { top: 0; padding-top: calc(8px + env(safe-area-inset-top)); border-bottom: 1px solid var(--line); }
+  #top .sp { flex: 1; }
+  .ib {
+    min-width: 44px; height: 44px; padding: 0 12px; border-radius: 12px;
+    background: rgba(255,255,255,.09); display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    font-weight: 600; white-space: nowrap;
+  }
+  .ib:active { background: rgba(255,255,255,.2); }
+  .ib.on { background: var(--accent); color: var(--accent-txt); }
+  .ib svg { width: 22px; height: 22px; flex: none; }
+  .ib.primary { background: var(--accent); color: var(--accent-txt); }
+
+  #panel {
+    bottom: 0; flex-direction: column; align-items: stretch; gap: 10px;
+    padding: 12px 14px calc(12px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line); border-radius: 16px 16px 0 0;
+    max-height: 64%; overflow-y: auto; touch-action: pan-y;
+  }
+  .note { color: var(--dim); font-size: 12px; }
+  #bFocus { flex: none; width: 74px; height: 38px; padding: 0; font-size: 13px; }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .row label { width: 96px; flex: none; color: var(--dim); font-size: 13px; }
+  .row output { width: 46px; flex: none; text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; }
+  input[type=range] {
+    flex: 1; min-width: 0; height: 32px; margin: 0; background: transparent;
+    -webkit-appearance: none; appearance: none; touch-action: pan-x;
+  }
+  input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: rgba(255,255,255,.25); }
+  input[type=range]::-moz-range-track { height: 6px; border-radius: 3px; background: rgba(255,255,255,.25); }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 26px; height: 26px; margin-top: -10px; border-radius: 50%;
+    background: var(--accent); border: 2px solid #000;
+  }
+  input[type=range]::-moz-range-thumb { width: 24px; height: 24px; border-radius: 50%; background: var(--accent); border: 2px solid #000; }
+  .seg { display: flex; flex: 1; background: rgba(255,255,255,.09); border-radius: 12px; padding: 3px; gap: 3px; }
+  .seg button { flex: 1; height: 40px; border-radius: 9px; font-weight: 600; }
+  .seg button.on { background: var(--accent); color: var(--accent-txt); }
+  .tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .tools .ib { font-size: 13px; font-weight: 500; padding: 0 6px; }
+  .tools .wide { grid-column: span 2; }
+  .hidden { display: none !important; }
+
+  #welcome, #msg {
+    position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: 24px;
+  }
+  #welcome { pointer-events: none; }
+  .card {
+    pointer-events: auto; max-width: 360px; width: 100%; padding: 22px; border-radius: 18px;
+    background: var(--bg); border: 1px solid var(--line); text-align: center;
+    -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  }
+  .card h1 { margin: 0 0 6px; font-size: 20px; }
+  .card p { margin: 0 0 16px; color: var(--dim); }
+  .card .ib { width: 100%; height: 52px; margin-top: 10px; font-size: 16px; }
+  #msg { background: rgba(0,0,0,.6); z-index: 40; }
+  #msg .card { text-align: left; }
+  #msg p { color: var(--txt); white-space: pre-line; }
+
+  #unlock {
+    position: fixed; z-index: 30; right: 12px; top: calc(12px + env(safe-area-inset-top));
+    height: 48px; padding: 0 14px; border-radius: 24px; background: var(--bg); border: 1px solid var(--line);
+    display: none; align-items: center; gap: 8px; font-weight: 600; opacity: .75;
+  }
+  #unlock svg { width: 20px; height: 20px; }
+  body.locked #unlock { display: inline-flex; }
+  #bView {
+    position: fixed; z-index: 30; left: 12px; top: calc(72px + env(safe-area-inset-top));
+    height: 44px; padding: 0 14px; border-radius: 22px; background: var(--bg); border: 1px solid var(--line);
+    display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px;
+  }
+  #bView svg { width: 20px; height: 20px; }
+  #bRegLock {
+    position: fixed; z-index: 30; left: 50%; transform: translateX(-50%);
+    bottom: calc(18px + env(safe-area-inset-bottom));
+    height: 52px; padding: 0 20px; border-radius: 26px; background: var(--bg); border: 1px solid var(--line);
+    display: none; align-items: center; gap: 8px; font-weight: 600; opacity: .85;
+  }
+  #bRegLock svg { width: 22px; height: 22px; }
+  #bRegLock.busy, #bReg.busy { opacity: .5; }
+  body.locked.has-img #bRegLock { display: inline-flex; }
+  body.locked #bView { top: calc(12px + env(safe-area-inset-top)); height: 48px; border-radius: 24px; opacity: .75; }
+  body.locked .bar { display: none; }
+  #toast {
+    position: fixed; z-index: 35; left: 50%; top: calc(128px + env(safe-area-inset-top)); transform: translateX(-50%);
+    padding: 8px 14px; border-radius: 20px; background: var(--bg); border: 1px solid var(--line);
+    font-size: 13px; opacity: 0; transition: opacity .25s; pointer-events: none; max-width: 90vw; text-align: center;
+  }
+  #toast.show { opacity: 1; }
+  @media (orientation: landscape) and (max-height: 520px) {
+    #panel { left: auto; width: 360px; top: 0; bottom: 0; border-radius: 0; border-top: 0; border-left: 1px solid var(--line);
+             justify-content: center; padding-top: calc(12px + env(safe-area-inset-top)); overflow-y: auto; }
+    #top { right: 360px; }
+    #toast { top: calc(12px + env(safe-area-inset-top)); }
+  }
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <video id="cam" autoplay playsinline muted></video>
+  <canvas id="img"></canvas>
+  <div id="grid"></div>
+</div>
+
+<!-- Barre du haut -->
+<div id="top" class="bar">
+  <button class="ib" id="bPhoto" aria-label="Prendre une photo">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+    Photo
+  </button>
+  <button class="ib" id="bImport" aria-label="Importer une image">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 9"/></svg>
+    Importer
+  </button>
+  <span class="sp"></span>
+  <button class="ib" id="bTorch" aria-label="Lampe" title="Lampe">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L5 14h6l-1 8 8-12h-6z"/></svg>
+  </button>
+  <button class="ib" id="bPanel" aria-label="Afficher ou masquer les réglages" title="Réglages">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
+  </button>
+  <button class="ib primary" id="bLock" aria-label="Verrouiller et dessiner">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+    Dessiner
+  </button>
+</div>
+
+<!-- Panneau de réglages -->
+<div id="panel" class="bar hidden">
+  <div class="row">
+    <div class="seg" id="modes">
+      <button data-mode="color" class="on">Couleur</button>
+      <button data-mode="bw">Noir &amp; blanc</button>
+      <button data-mode="line">Trait</button>
+    </div>
+  </div>
+  <div class="row">
+    <label for="sOpacity">Transparence</label>
+    <input type="range" id="sOpacity" min="5" max="100" value="50">
+    <output id="oOpacity">50%</output>
+  </div>
+  <div class="row">
+    <label for="sZoom">Zoom</label>
+    <input type="range" id="sZoom" min="-100" max="100" value="0">
+    <output id="oZoom">100%</output>
+  </div>
+  <div class="row" id="rowDetail">
+    <label for="sDetail" id="lDetail">Contraste</label>
+    <input type="range" id="sDetail" min="0" max="100" value="50">
+    <output id="oDetail">50</output>
+  </div>
+  <div class="row" id="rowLight">
+    <label for="sLight">Éclaircir</label>
+    <input type="range" id="sLight" min="0" max="100" value="0">
+    <output id="oLight">0</output>
+  </div>
+  <div class="row hidden" id="rowFocus">
+    <label for="sFocus">Mise au point</label>
+    <input type="range" id="sFocus">
+    <button class="ib" id="bFocus">Auto</button>
+  </div>
+  <div class="row hidden" id="rowNoFocus">
+    <span class="note">Mise au point : ce navigateur ne permet pas de la régler ni de la verrouiller (elle reste automatique).</span>
+  </div>
+  <div class="tools">
+    <button class="ib" id="bRot">↻ 90°</button>
+    <button class="ib" id="bFlip">⇋ Miroir</button>
+    <button class="ib" id="bInvert">◐ Inverser</button>
+    <button class="ib" id="bGrid"># Grille</button>
+    <button class="ib" id="bCam">⟲ Caméra</button>
+    <button class="ib" id="bReset">Recentrer</button>
+    <button class="ib" id="bReg">⌖ Recaler</button>
+    <button class="ib wide" id="bAuto">Recalage auto : non</button>
+  </div>
+</div>
+
+<!-- Accueil -->
+<div id="welcome">
+  <div class="card">
+    <h1>AR Dessin</h1>
+    <p>Choisissez l'image à reproduire. Elle s'affichera en transparence par-dessus la caméra.</p>
+    <button class="ib primary" id="wPhoto">Prendre une photo</button>
+    <button class="ib" id="wImport">Importer une image</button>
+  </div>
+</div>
+
+<button id="bRegLock" aria-label="Recaler l'image sur le dessin">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg>
+  <span id="tRegLock">Recaler</span>
+</button>
+<button id="unlock" aria-label="Déverrouiller">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/></svg>
+  Déverrouiller
+</button>
+<button id="bView" class="hidden" aria-label="Changer de vue">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+  <span id="tView">Superposé</span>
+</button>
+<div id="toast"></div>
+<div id="msg" class="hidden"><div class="card"><h1 id="msgTitle"></h1><p id="msgText"></p><button class="ib primary" id="msgOk">OK</button></div></div>
+
+<input type="file" id="fPhoto" accept="image/*" capture="environment" hidden>
+<input type="file" id="fImport" accept="image/*" hidden>
+
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var stage = $('stage'), cam = $('cam'), view = $('img'), panel = $('panel');
+  var MAX_SIDE = 1400;                       // taille de travail maximale de l'image
+
+  var st = {
+    loaded: false, mode: 'color', opacity: 0.5, contrast: 50, detail: 50, light: 0, invert: false,
+    tx: 0, ty: 0, scale: 1, rot: 0, flip: false, grid: false, locked: false,
+    facing: 'environment', torch: false, focusLock: false, focusDist: null, autoReg: false,
+    view: 'both'                               // 'both' = superposé, 'cam' = caméra seule, 'img' = image seule
+  };
+  var SAVED = ['mode', 'opacity', 'contrast', 'detail', 'light', 'invert', 'tx', 'ty', 'scale', 'rot', 'flip', 'grid',
+               'facing', 'focusLock', 'focusDist', 'autoReg'];
+
+  /* ---------- Mémoire (réglages + dernière image) ---------- */
+  var KEY = 'ardessin.reglages', saveT = 0;
+  function saveNow() {
+    clearTimeout(saveT); saveT = 0;
+    try { var o = {}; SAVED.forEach(function (k) { o[k] = st[k]; }); localStorage.setItem(KEY, JSON.stringify(o)); } catch (_) {}
+  }
+  function save() { if (!saveT) saveT = setTimeout(saveNow, 300); }
+  var hadSaved = false;
+  try {
+    var o = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (o) { hadSaved = true; SAVED.forEach(function (k) { if (k in o && (typeof o[k] === typeof st[k] || k === 'focusDist')) st[k] = o[k]; }); }
+  } catch (_) {}
+  window.addEventListener('pagehide', saveNow);
+  function db(mode, fn) {                       // petit stockage clé/valeur IndexedDB pour l'image
+    return new Promise(function (ok, ko) {
+      var rq = indexedDB.open('ardessin', 1);
+      rq.onupgradeneeded = function () { rq.result.createObjectStore('kv'); };
+      rq.onerror = function () { ko(rq.error); };
+      rq.onsuccess = function () {
+        var tx = rq.result.transaction('kv', mode), r = fn(tx.objectStore('kv'));
+        tx.oncomplete = function () { rq.result.close(); ok(r && r.result); };
+        tx.onerror = tx.onabort = function () { rq.result.close(); ko(tx.error); };
+      };
+    });
+  }
+  function storeImage() {
+    try {
+      src.toBlob(function (b) {
+        if (b) db('readwrite', function (s) { return s.put(b, 'image'); }).catch(function () {});
+      }, 'image/jpeg', 0.92);
+    } catch (_) {}
+  }
+  var src = document.createElement('canvas');  // image d'origine (redimensionnée)
+  var gray = null, sketch = null;              // caches de traitement
+
+  /* ---------- Messages ---------- */
+  var toastT;
+  function toast(t) {
+    var el = $('toast'); el.textContent = t; el.classList.add('show');
+    clearTimeout(toastT); toastT = setTimeout(function () { el.classList.remove('show'); }, 2200);
+  }
+  function alertBox(title, text) {
+    $('msgTitle').textContent = title; $('msgText').textContent = text; $('msg').classList.remove('hidden');
+  }
+  $('msgOk').onclick = function () { $('msg').classList.add('hidden'); };
+
+  /* ---------- Caméra ---------- */
+  var stream = null;
+  function stopCam() { if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
+  function startCam() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      alertBox('Caméra indisponible',
+        window.isSecureContext
+          ? "Ce navigateur ne permet pas d'accéder à la caméra."
+          : "Le navigateur bloque la caméra car la page n'est pas ouverte en HTTPS.\n\nOuvrez l'adresse qui commence par https:// affichée par le serveur (fenêtre noire sur le PC), puis acceptez l'avertissement de sécurité.");
+      return Promise.resolve();
+    }
+    stopCam();
+    return navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: st.facing }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+    }).then(function (s) {
+      stream = s; cam.srcObject = s;
+      cam.classList.toggle('mirror', st.facing === 'user');
+      st.torch = false; $('bTorch').classList.remove('on');
+      var tr = s.getVideoTracks()[0], caps = tr.getCapabilities ? tr.getCapabilities() : {};
+      $('bTorch').classList.toggle('hidden', !caps.torch);
+      setupFocus(tr, caps); save();
+      return cam.play().catch(function () {});
+    }).catch(function (e) {
+      var denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
+      alertBox('Caméra indisponible', denied
+        ? "L'accès à la caméra a été refusé.\n\nAutorisez la caméra pour ce site dans les réglages du navigateur, puis rechargez la page."
+        : "Impossible de démarrer la caméra (" + (e && e.name || 'erreur') + ").\n\nVérifiez qu'aucune autre application ne l'utilise, puis rechargez la page.");
+    });
+  }
+  /* ---------- Mise au point ---------- */
+  var canFocus = false;
+  function setupFocus(tr, caps) {
+    var fd = caps.focusDistance;
+    canFocus = !!(caps.focusMode && caps.focusMode.indexOf('manual') >= 0 && fd && fd.max > fd.min);
+    $('rowFocus').classList.toggle('hidden', !canFocus);
+    $('rowNoFocus').classList.toggle('hidden', canFocus);
+    if (!canFocus) return;
+    var s = $('sFocus'); s.min = fd.min; s.max = fd.max; s.step = fd.step || (fd.max - fd.min) / 100;
+    if (st.focusDist == null || st.focusDist < fd.min || st.focusDist > fd.max) {
+      var cur = tr.getSettings().focusDistance; st.focusDist = cur >= fd.min && cur <= fd.max ? cur : fd.min;
+    }
+    s.value = st.focusDist; applyFocus();
+  }
+  function applyFocus() {
+    $('bFocus').textContent = st.focusLock ? 'Fixe' : 'Auto';
+    $('bFocus').classList.toggle('on', st.focusLock);
+    if (!stream || !canFocus) return;
+    var tr = stream.getVideoTracks()[0];
+    var c = st.focusLock ? { focusMode: 'manual', focusDistance: st.focusDist } : { focusMode: 'continuous' };
+    tr.applyConstraints({ advanced: [c] }).catch(function () {
+      if (st.focusLock) { st.focusLock = false; applyFocus(); toast('Mise au point fixe non disponible'); }
+    });
+    save();
+  }
+  $('bFocus').onclick = function () {
+    if (!st.focusLock && stream) {              // on fige la distance trouvée par l'autofocus
+      var cur = stream.getVideoTracks()[0].getSettings().focusDistance;
+      if (cur >= +$('sFocus').min && cur <= +$('sFocus').max) { st.focusDist = cur; $('sFocus').value = cur; }
+    }
+    st.focusLock = !st.focusLock; applyFocus();
+    toast(st.focusLock ? 'Mise au point verrouillée' : 'Mise au point automatique');
+  };
+  $('sFocus').oninput = function () { st.focusDist = +this.value; st.focusLock = true; applyFocus(); };
+
+  $('bCam').onclick = function () {
+    st.facing = st.facing === 'environment' ? 'user' : 'environment'; st.focusLock = false; st.focusDist = null; startCam();
+  };
+  $('bTorch').onclick = function () {
+    if (!stream) return;
+    st.torch = !st.torch;
+    stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: st.torch }] })
+      .then(function () { $('bTorch').classList.toggle('on', st.torch); })
+      .catch(function () { st.torch = false; toast('Lampe non disponible'); });
+  };
+
+  /* ---------- Écran toujours allumé ---------- */
+  var wake = null;
+  function keepAwake() {
+    if (!('wakeLock' in navigator) || wake) return;
+    navigator.wakeLock.request('screen').then(function (w) {
+      wake = w; w.addEventListener('release', function () { wake = null; });
+    }).catch(function () {});
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState !== 'visible') return;
+    keepAwake();
+    if (!stream || stream.getVideoTracks().every(function (t) { return t.readyState === 'ended'; })) startCam();
+  });
+  document.addEventListener('pointerdown', keepAwake);
+
+  /* ---------- Chargement de l'image ---------- */
+  function decode(file) {
+    if (window.createImageBitmap) {
+      return createImageBitmap(file, { imageOrientation: 'from-image' })
+        .catch(function () { return createImageBitmap(file); })
+        .catch(function () { return viaImg(file); });
+    }
+    return viaImg(file);
+  }
+  function viaImg(file) {
+    return new Promise(function (ok, ko) {
+      var url = URL.createObjectURL(file), im = new Image();
+      im.onload = function () { URL.revokeObjectURL(url); ok(im); };
+      im.onerror = function () { URL.revokeObjectURL(url); ko(new Error('decode')); };
+      im.src = url;
+    });
+  }
+  function onFile(ev) {
+    var f = ev.target.files && ev.target.files[0];
+    ev.target.value = '';
+    if (!f) return;
+    decode(f).then(function (bmp) { setImage(bmp, false); storeImage(); }).catch(function () {
+      alertBox('Image illisible', "Ce fichier n'a pas pu être ouvert. Essayez une image JPG ou PNG.");
+    });
+  }
+  function setImage(bmp, restored) {
+      var w = bmp.width || bmp.naturalWidth, h = bmp.height || bmp.naturalHeight;
+      var k = Math.min(1, MAX_SIDE / Math.max(w, h));
+      src.width = Math.max(1, Math.round(w * k)); src.height = Math.max(1, Math.round(h * k));
+      var c = src.getContext('2d', { willReadFrequently: true });
+      c.fillStyle = '#fff'; c.fillRect(0, 0, src.width, src.height);   // fond blanc pour les PNG transparents
+      c.drawImage(bmp, 0, 0, src.width, src.height);
+      if (bmp.close) bmp.close();
+      gray = sketch = null; regModel = null; st.loaded = true; document.body.classList.add('has-img');
+      view.width = src.width; view.height = src.height; view.style.display = 'block';
+      $('welcome').classList.add('hidden'); panel.classList.remove('hidden'); $('bView').classList.remove('hidden');
+      if (restored) applyView(); else resetView();
+      render();
+  }
+  $('fPhoto').onchange = onFile; $('fImport').onchange = onFile;
+  $('bPhoto').onclick = $('wPhoto').onclick = function () { $('fPhoto').click(); };
+  $('bImport').onclick = $('wImport').onclick = function () { $('fImport').click(); };
+
+  /* ---------- Traitement d'image ---------- */
+  function getGray() {
+    if (gray) return gray;
+    var w = src.width, h = src.height;
+    var d = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data;
+    gray = new Float32Array(w * h);
+    for (var i = 0, j = 0; j < gray.length; i += 4, j++) gray[j] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    return gray;
+  }
+  // Flou « boîte » séparable (2 passes = proche d'un flou gaussien)
+  function boxBlur(a, w, h, r) {
+    var tmp = new Float32Array(a.length), out = new Float32Array(a.length), x, y, i, s, n = 2 * r + 1;
+    function pass(from, to) {
+      for (y = 0; y < h; y++) {
+        var o = y * w; s = 0;
+        for (i = -r; i <= r; i++) s += from[o + Math.min(w - 1, Math.max(0, i))];
+        for (x = 0; x < w; x++) {
+          tmp[o + x] = s / n;
+          s += from[o + Math.min(w - 1, x + r + 1)] - from[o + Math.max(0, x - r)];
+        }
+      }
+      for (x = 0; x < w; x++) {
+        s = 0;
+        for (i = -r; i <= r; i++) s += tmp[Math.min(h - 1, Math.max(0, i)) * w + x];
+        for (y = 0; y < h; y++) {
+          to[y * w + x] = s / n;
+          s += tmp[Math.min(h - 1, y + r + 1) * w + x] - tmp[Math.max(0, y - r) * w + x];
+        }
+      }
+    }
+    pass(a, out); pass(out.slice(), out);
+    return out;
+  }
+  // « Force du trait » par pixel : à quel point le pixel est plus sombre que son voisinage
+  function getSketch() {
+    if (sketch) return sketch;
+    var g = getGray(), w = src.width, h = src.height;
+    var soft = boxBlur(g, w, h, 1);
+    var wide = boxBlur(g, w, h, Math.max(3, Math.round(Math.max(w, h) / 140)));
+    sketch = new Float32Array(g.length);
+    for (var i = 0; i < g.length; i++) sketch[i] = Math.max(0, 1 - (soft[i] + 1) / (wide[i] + 1));
+    return sketch;
+  }
+  // Éclaircir : tout ce qui n'est pas sombre est tiré vers le blanc, le noir reste noir
+  function lightLut() {
+    var f = new Float32Array(256), t = st.light / 100;
+    for (var v = 0; v < 256; v++) {
+      var x = Math.min(1, Math.max(0, (v - 35) / 85));           // 0 pour les tons sombres, 1 au-delà
+      f[v] = t * x * x * (3 - 2 * x);
+    }
+    return f;
+  }
+  function render() {
+    if (!st.loaded) return;
+    save();
+    var w = src.width, h = src.height, ctx = view.getContext('2d');
+    var out = ctx.createImageData(w, h), o = out.data, i, j, v;
+    if (st.mode === 'line') {
+      var s = getSketch();
+      var thr = 0.22 - 0.2 * (st.detail / 100);        // plus de détail = seuil plus bas
+      var gain = 255 / 0.07, col = st.invert ? 255 : 0;
+      for (i = 0, j = 0; j < s.length; i += 4, j++) {
+        v = (s[j] - thr) * gain;
+        o[i] = o[i + 1] = o[i + 2] = col; o[i + 3] = v < 0 ? 0 : v > 255 ? 255 : v;
+      }
+    } else if (st.mode === 'bw') {
+      var g = getGray(), c = Math.pow(4, (st.contrast - 50) / 50), L = lightLut();   // contraste 0,25x à 4x
+      for (i = 0, j = 0; j < g.length; i += 4, j++) {
+        v = g[j]; v += (255 - v) * L[v | 0];
+        v = (v - 128) * c + 128; v = v < 0 ? 0 : v > 255 ? 255 : v;
+        if (st.invert) v = 255 - v;
+        o[i] = o[i + 1] = o[i + 2] = v; o[i + 3] = 255;
+      }
+    } else {
+      var d = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data;
+      o.set(d);
+      if (st.light > 0) {
+        var gl = getGray(), Lc = lightLut(), k;
+        for (i = 0, j = 0; j < gl.length; i += 4, j++) {
+          k = Lc[gl[j] | 0];
+          o[i] += (255 - o[i]) * k; o[i + 1] += (255 - o[i + 1]) * k; o[i + 2] += (255 - o[i + 2]) * k;
+        }
+      }
+      if (st.invert) for (i = 0; i < o.length; i += 4) { o[i] = 255 - o[i]; o[i + 1] = 255 - o[i + 1]; o[i + 2] = 255 - o[i + 2]; }
+    }
+    ctx.putImageData(out, 0, 0);
+  }
+  var renderT = 0;
+  function renderSoon() { if (!renderT) renderT = requestAnimationFrame(function () { renderT = 0; render(); }); }
+
+  /* ---------- Position / zoom / rotation ---------- */
+  function fitScale() {
+    if (!st.loaded) return 1;
+    return Math.min(stage.clientWidth * 0.9 / src.width, stage.clientHeight * 0.75 / src.height);
+  }
+  function applyView() {
+    save();
+    var imgOnly = st.view === 'img';
+    view.style.opacity = imgOnly ? 1 : st.opacity;
+    view.style.visibility = st.view === 'cam' ? 'hidden' : 'visible';
+    cam.style.visibility = imgOnly ? 'hidden' : 'visible';
+    stage.style.background = imgOnly ? (st.invert && st.mode === 'line' ? '#000' : '#fff') : '#000';
+    view.style.transform = 'translate(-50%,-50%) translate(' + st.tx + 'px,' + st.ty + 'px) rotate(' + st.rot +
+      'rad) scale(' + (st.flip ? -st.scale : st.scale) + ',' + st.scale + ')';
+    var rel = st.scale / fitScale();
+    $('sZoom').value = Math.max(-100, Math.min(100, Math.log(rel) / Math.log(6) * 100));
+    $('oZoom').textContent = Math.round(rel * 100) + '%';
+  }
+  function resetView() { st.tx = st.ty = st.rot = 0; st.flip = false; st.scale = fitScale(); applyView(); }
+  function clampScale(s) { var f = fitScale(); return Math.max(f / 6, Math.min(f * 6, s)); }
+
+  // Gestes : 1 doigt = déplacer, 2 doigts = zoomer et tourner
+  var pts = {}, prev = null;
+  function gesture() {
+    var ids = Object.keys(pts), cx = stage.clientWidth / 2, cy = stage.clientHeight / 2;
+    if (!ids.length) return null;
+    var a = pts[ids[0]];
+    if (ids.length === 1) return { n: 1, x: a.x - cx, y: a.y - cy };
+    var b = pts[ids[1]];
+    return { n: 2, x: (a.x + b.x) / 2 - cx, y: (a.y + b.y) / 2 - cy,
+             d: Math.hypot(b.x - a.x, b.y - a.y) || 1, a: Math.atan2(b.y - a.y, b.x - a.x) };
+  }
+  stage.addEventListener('pointerdown', function (e) {
+    if (st.locked || !st.loaded) return;
+    try { stage.setPointerCapture(e.pointerId); } catch (_) {}
+    pts[e.pointerId] = { x: e.clientX, y: e.clientY }; prev = gesture();
+  });
+  stage.addEventListener('pointermove', function (e) {
+    if (!pts[e.pointerId] || st.locked) return;
+    pts[e.pointerId] = { x: e.clientX, y: e.clientY };
+    var g = gesture();
+    if (!g || !prev || g.n !== prev.n) { prev = g; return; }
+    var vx = st.tx - prev.x, vy = st.ty - prev.y;
+    if (g.n === 2) {
+      var ns = clampScale(st.scale * g.d / prev.d), k = ns / st.scale, da = g.a - prev.a;
+      var cs = Math.cos(da), sn = Math.sin(da), rx = (vx * cs - vy * sn) * k, ry = (vx * sn + vy * cs) * k;
+      vx = rx; vy = ry; st.scale = ns; st.rot += da;
+    }
+    st.tx = g.x + vx; st.ty = g.y + vy; prev = g; applyView();
+  });
+  function up(e) { delete pts[e.pointerId]; prev = gesture(); }
+  stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+  stage.addEventListener('wheel', function (e) {          // molette (test sur ordinateur)
+    if (st.locked || !st.loaded) return;
+    e.preventDefault(); st.scale = clampScale(st.scale * (e.deltaY < 0 ? 1.08 : 1 / 1.08)); applyView();
+  }, { passive: false });
+  document.addEventListener('gesturestart', function (e) { e.preventDefault(); });   // bloque le zoom de page iOS
+
+  /* ---------- Réglages ---------- */
+  function syncDetail() {
+    var line = st.mode === 'line', v = line ? st.detail : st.contrast;
+    $('rowDetail').classList.toggle('hidden', st.mode === 'color');
+    $('rowLight').classList.toggle('hidden', line);
+    $('lDetail').textContent = line ? 'Détails' : 'Contraste';
+    $('sDetail').value = v; $('oDetail').textContent = v;
+  }
+  function syncUI() {                             // reflète l'état (restauré) dans les commandes
+    $('bAuto').classList.toggle('on', st.autoReg);
+    $('bAuto').textContent = 'Recalage auto : ' + (st.autoReg ? 'oui' : 'non');
+    $('tRegLock').textContent = st.autoReg ? 'Recaler · auto' : 'Recaler';
+    Array.prototype.forEach.call($('modes').children, function (c) { c.classList.toggle('on', c.dataset.mode === st.mode); });
+    $('sOpacity').value = Math.round(st.opacity * 100); $('oOpacity').textContent = Math.round(st.opacity * 100) + '%';
+    $('sLight').value = st.light; $('oLight').textContent = st.light;
+    $('bFlip').classList.toggle('on', st.flip); $('bInvert').classList.toggle('on', st.invert);
+    $('bGrid').classList.toggle('on', st.grid); $('grid').style.display = st.grid ? 'block' : 'none';
+    syncDetail();
+  }
+  $('modes').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    st.mode = b.dataset.mode;
+    syncUI(); applyView(); render();
+  });
+  $('sOpacity').oninput = function () { st.opacity = this.value / 100; $('oOpacity').textContent = this.value + '%'; applyView(); };
+  $('sZoom').oninput = function () { st.scale = fitScale() * Math.pow(6, this.value / 100); applyView(); };
+  $('sDetail').oninput = function () { st[st.mode === 'line' ? 'detail' : 'contrast'] = +this.value; $('oDetail').textContent = this.value; renderSoon(); };
+  $('sLight').oninput = function () { st.light = +this.value; $('oLight').textContent = this.value; renderSoon(); };
+  $('bRot').onclick = function () { st.rot = (Math.round(st.rot / (Math.PI / 2)) + 1) * Math.PI / 2; applyView(); };
+  $('bFlip').onclick = function () { st.flip = !st.flip; this.classList.toggle('on', st.flip); applyView(); };
+  $('bInvert').onclick = function () { st.invert = !st.invert; this.classList.toggle('on', st.invert); applyView(); render(); };
+  $('bGrid').onclick = function () { st.grid = !st.grid; syncUI(); save(); };
+  $('bReset').onclick = function () { resetView(); $('bFlip').classList.remove('on'); };
+  $('bPanel').onclick = function () { if (st.loaded) panel.classList.toggle('hidden'); else toast("Choisissez d'abord une image"); };
+
+  /* ---------- Vue : superposé / caméra seule / image seule ---------- */
+  var VIEWS = ['both', 'cam', 'img'], VIEW_TXT = { both: 'Superposé', cam: 'Caméra seule', img: 'Image seule' };
+  $('bView').onclick = function () {
+    st.view = VIEWS[(VIEWS.indexOf(st.view) + 1) % 3];
+    $('tView').textContent = VIEW_TXT[st.view]; applyView();
+  };
+
+  /* ---------- Recalage sur le dessin déjà fait ----------
+     Les traits sombres vus par la caméra (ce qui est déjà dessiné) sont comparés aux
+     traits du modèle : on cherche la position / rotation / taille du modèle qui les
+     superpose le mieux (« chamfer matching » sur une carte de distances). */
+  var regModel = null, regBusy = false;
+  var TAU_C = 4, TAU_F = 6, TAU_P = 8, MIN_PTS = 60;
+
+  function distMap(mask, w, h, cap) {             // distance (en cases) au trait le plus proche
+    var d = new Float32Array(w * h), x, y, i, v, D = 1.4142;
+    for (i = 0; i < d.length; i++) d[i] = mask[i] ? 0 : 1e6;
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+      i = y * w + x; v = d[i]; if (!v) continue;
+      if (x > 0) v = Math.min(v, d[i - 1] + 1);
+      if (y > 0) {
+        v = Math.min(v, d[i - w] + 1);
+        if (x > 0) v = Math.min(v, d[i - w - 1] + D);
+        if (x < w - 1) v = Math.min(v, d[i - w + 1] + D);
+      }
+      d[i] = v;
+    }
+    for (y = h - 1; y >= 0; y--) for (x = w - 1; x >= 0; x--) {
+      i = y * w + x; v = d[i]; if (!v) continue;
+      if (x < w - 1) v = Math.min(v, d[i + 1] + 1);
+      if (y < h - 1) {
+        v = Math.min(v, d[i + w] + 1);
+        if (x < w - 1) v = Math.min(v, d[i + w + 1] + D);
+        if (x > 0) v = Math.min(v, d[i + w - 1] + D);
+      }
+      d[i] = v;
+    }
+    for (i = 0; i < d.length; i++) if (d[i] > cap) d[i] = cap;
+    return d;
+  }
+  function buildLevel(mask, W, H, long, cap) {
+    var k = Math.max(W, H) / long, gw = Math.max(1, Math.ceil(W / k)), gh = Math.max(1, Math.ceil(H / k));
+    var m = new Uint8Array(gw * gh), x, y;
+    for (y = 0; y < H; y++) {
+      var row = Math.min(gh - 1, Math.floor(y / k)) * gw, o = y * W;
+      for (x = 0; x < W; x++) if (mask[o + x]) m[row + Math.min(gw - 1, Math.floor(x / k))] = 1;
+    }
+    return { k: k, w: gw, h: gh, dt: distMap(m, gw, gh, cap) };
+  }
+  function getRegModel() {
+    if (regModel) return regModel;
+    var sk = getSketch(), W = src.width, H = src.height, mask = new Uint8Array(sk.length), n = 0;
+    for (var i = 0; i < sk.length; i++) if (sk[i] > 0.1) { mask[i] = 1; n++; }
+    regModel = { n: n, coarse: buildLevel(mask, W, H, 128, TAU_C), fine: buildLevel(mask, W, H, 420, TAU_F),
+                 precise: buildLevel(mask, W, H, Math.min(900, Math.max(W, H)), TAU_P) };
+    return regModel;
+  }
+
+  // Points de trait vus par la caméra, en pixels écran relatifs au centre de l'écran
+  var grabC = document.createElement('canvas');
+  function cameraPoints(maxN) {
+    var vw = cam.videoWidth, vh = cam.videoHeight;
+    if (!vw || !vh || cam.readyState < 2) return null;
+    var gs = Math.min(1, 360 / Math.max(vw, vh)), gw = Math.round(vw * gs), gh = Math.round(vh * gs);
+    grabC.width = gw; grabC.height = gh;
+    var gx = grabC.getContext('2d', { willReadFrequently: true });
+    gx.drawImage(cam, 0, 0, gw, gh);
+    var d = gx.getImageData(0, 0, gw, gh).data, g = new Float32Array(gw * gh), i, j;
+    for (i = 0, j = 0; j < g.length; i += 4, j++) g[j] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    var soft = boxBlur(g, gw, gh, 1), mid = boxBlur(g, gw, gh, 3), wide = boxBlur(g, gw, gh, 6);
+    var W = stage.clientWidth, H = stage.clientHeight, c = Math.max(W / vw, H / vh) / gs;
+    var mir = st.facing === 'user', all = [];
+    for (var y = 2; y < gh - 2; y++) for (var x = 2; x < gw - 2; x++) {
+      j = y * gw + x;
+      if (wide[j] < 50 || 1 - (soft[j] + 1) / (wide[j] + 1) < 0.1) continue;   // pas un trait (ou zone trop sombre)
+      if (1 - (soft[j] + 1) / (mid[j] + 1) < 0.04) continue;                   // bande épaisse (main, ombre, gros objet)
+      var qx = (x - gw / 2) * c, qy = (y - gh / 2) * c;
+      if (mir) qx = -qx;
+      if (Math.abs(qx) <= W / 2 && Math.abs(qy) <= H / 2) all.push(qx, qy);
+    }
+    var n = all.length / 2;
+    if (n <= maxN) return new Float32Array(all);
+    var out = new Float32Array(maxN * 2), seed = 12345;            // tirage pseudo-aléatoire reproductible
+    for (i = 0; i < maxN; i++) {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      var p = Math.floor(seed / 0x7fffffff * n);
+      out[2 * i] = all[2 * p]; out[2 * i + 1] = all[2 * p + 1];
+    }
+    return out;
+  }
+
+  // Coût fin : somme des distances tronquées ; p = [ox, oy, rot, échelle] où (ox, oy) est
+  // le point du modèle (px) sous le centre de l'écran
+  function fineCost(p, P, lev, fs) {
+    var c = Math.cos(p[2]), sn = Math.sin(p[2]), isx = 1 / (fs * p[3]), isy = 1 / p[3];
+    var k = lev.k, w = lev.w, h = lev.h, dt = lev.dt, cost = 0, inl = 0;
+    for (var i = 0; i < P.length; i += 2) {
+      var qx = P[i], qy = P[i + 1];
+      var x = Math.floor((p[0] + (c * qx + sn * qy) * isx) / k), y = Math.floor((p[1] + (-sn * qx + c * qy) * isy) / k);
+      var v = (x < 0 || y < 0 || x >= w || y >= h) ? TAU_F : dt[y * w + x];
+      cost += v; if (v <= 1.5) inl++;
+    }
+    return { cost: cost, inl: inl };
+  }
+  function preciseCost(p, P, lev, fs) {            // même chose, carte interpolée (sous-pixel)
+    var c = Math.cos(p[2]), sn = Math.sin(p[2]), isx = 1 / (fs * p[3]), isy = 1 / p[3];
+    var ik = 1 / lev.k, w = lev.w, h = lev.h, dt = lev.dt, cost = 0;
+    for (var i = 0; i < P.length; i += 2) {
+      var qx = P[i], qy = P[i + 1];
+      var fx = (p[0] + (c * qx + sn * qy) * isx) * ik - 0.5, fy = (p[1] + (-sn * qx + c * qy) * isy) * ik - 0.5;
+      var x = Math.floor(fx), y = Math.floor(fy);
+      if (x < 0 || y < 0 || x >= w - 1 || y >= h - 1) { cost += TAU_P; continue; }
+      var ax = fx - x, ay = fy - y, j = y * w + x;
+      cost += (dt[j] * (1 - ax) + dt[j + 1] * ax) * (1 - ay) + (dt[j + w] * (1 - ax) + dt[j + w + 1] * ax) * ay;
+    }
+    return { cost: cost };
+  }
+  function patternSearch(p, step, minStep, costFn) {
+    var f = costFn(p), evals = 0;
+    while (step[0] > minStep && evals < 500) {
+      var improved = false;
+      for (var d = 0; d < 4; d++) for (var sg = -1; sg <= 1; sg += 2) {
+        var t = p.slice(); t[d] = d === 3 ? p[3] * Math.exp(sg * step[3]) : p[d] + sg * step[d];
+        var ft = costFn(t); evals++;
+        if (ft.cost < f.cost) { p = t; f = ft; improved = true; }
+      }
+      if (!improved) step = step.map(function (v) { return v / 2; });
+    }
+    return { p: p, f: f };
+  }
+  function centerToModel(fs) {                      // paramètres actuels -> point du modèle sous le centre
+    var c = Math.cos(st.rot), sn = Math.sin(st.rot), qx = -st.tx, qy = -st.ty;
+    return [src.width / 2 + (c * qx + sn * qy) / (fs * st.scale), src.height / 2 + (-sn * qx + c * qy) / st.scale];
+  }
+
+  function register(P) {
+    var M = getRegModel(), fs = st.flip ? -1 : 1, lc = M.coarse, n = P.length / 2;
+    var cur = centerToModel(fs), curG = [cur[0] / lc.k, cur[1] / lc.k], nAll = n;
+    n = Math.min(n, 300);                           // la recherche grossière se contente de 300 points
+    var pad = Math.round(Math.max(lc.w, lc.h) * 0.25), keep = 40, list = [], worst = Infinity;
+    var ux = new Int32Array(n), uy = new Int32Array(n);
+    // 1) recherche globale grossière : toutes les positions, quelques rotations et tailles
+    var DR = [0, -4, 4, -8, 8, -12, 12], DS = [1, 0.9, 1.1];
+    for (var a = 0; a < DR.length; a++) for (var b = 0; b < DS.length; b++) {
+      var r = st.rot + DR[a] * Math.PI / 180, s = st.scale * DS[b], c = Math.cos(r), sn = Math.sin(r), i;
+      for (i = 0; i < n; i++) {
+        var qx = P[2 * i], qy = P[2 * i + 1];
+        ux[i] = Math.round((c * qx + sn * qy) / (fs * s) / lc.k); uy[i] = Math.round((-sn * qx + c * qy) / s / lc.k);
+      }
+      var base = (a ? 1 : 0) + (b ? 1 : 0), w = lc.w, h = lc.h, dt = lc.dt;
+      for (var oy = -pad; oy < h + pad; oy++) for (var ox = -pad; ox < w + pad; ox++) {
+        var cost = base + 0.05 * Math.hypot(ox - curG[0], oy - curG[1]);
+        for (i = 0; i < n && cost < worst; i++) {
+          var x = ux[i] + ox, y = uy[i] + oy;
+          cost += (x < 0 || y < 0 || x >= w || y >= h) ? TAU_C : dt[y * w + x];
+        }
+        if (cost >= worst) continue;
+        list.push({ cost: cost, ox: ox, oy: oy, r: r, s: s });
+        if (list.length > keep) { list.sort(function (u, v) { return u.cost - v.cost; }); list.length = keep; worst = list[keep - 1].cost; }
+      }
+    }
+    list.sort(function (u, v) { return u.cost - v.cost; });
+    var cands = [];
+    for (var q = 0; q < list.length && cands.length < 8; q++) {
+      var L = list[q], dup = cands.some(function (o) { return Math.hypot(o.ox - L.ox, o.oy - L.oy) < 3; });
+      if (!dup) cands.push(L);
+    }
+    // 2) affinage fin de chaque candidat (recherche par motifs)
+    var lf = M.fine, best = null;
+    cands.push({ cur: true });
+    cands.forEach(function (C) {
+      var p = C.cur ? [cur[0], cur[1], st.rot, st.scale] : [(C.ox + 0.5) * lc.k, (C.oy + 0.5) * lc.k, C.r, C.s];
+      var R = patternSearch(p, [lc.k, lc.k, 2 * Math.PI / 180, 0.04], lf.k * 0.25,
+                            function (t) { return fineCost(t, P, lf, fs); });
+      if (!best || R.f.cost < best.f.cost) best = { p: R.p, f: R.f, cur: !!C.cur };
+    });
+    // 3) finition sous-pixel sur la carte la plus précise
+    var lp = M.precise;
+    var F = patternSearch(best.p, [lf.k, lf.k, 0.5 * Math.PI / 180, 0.01], lp.k * 0.05,
+                          function (t) { return preciseCost(t, P, lp, fs); });
+    var fin = fineCost(F.p, P, lf, fs);
+    return { p: F.p, inl: fin.inl / nAll, n: nAll, cur: best.cur };
+  }
+
+  function recaler(auto) {
+    if (regBusy || !st.loaded) return;
+    if (st.view === 'img') { if (!auto) toast('Recalage impossible en vue « Image seule »'); return; }
+    if (getRegModel().n < 200) { if (!auto) toast("Le modèle n'a pas assez de traits"); return; }
+    regBusy = true; $('bReg').classList.add('busy'); $('bRegLock').classList.add('busy');
+    if (!auto) toast('Recalage…');
+    setTimeout(function () {                        // laisse le message s'afficher avant le calcul
+      var msg = null, t0 = performance.now();
+      try {
+        var P = cameraPoints(400);
+        if (!P) msg = 'Caméra pas prête';
+        else if (P.length / 2 < MIN_PTS) msg = 'Pas assez de traits dessinés à l’écran';
+        else {
+          var R = register(P), fs = st.flip ? -1 : 1;
+          if (R.inl < (auto ? 0.5 : 0.4)) msg = 'Calage incertain : position inchangée';
+          else {
+            var s = R.p[3], r = R.p[2], vx = src.width / 2 - R.p[0], vy = src.height / 2 - R.p[1];
+            var Dx = fs * s * vx, Dy = s * vy, ntx = Math.cos(r) * Dx - Math.sin(r) * Dy, nty = Math.sin(r) * Dx + Math.cos(r) * Dy;
+            var moved = Math.hypot(ntx - st.tx, nty - st.ty) > 2 || Math.abs(r - st.rot) > 0.004 || Math.abs(s / st.scale - 1) > 0.004;
+            if (moved) {
+              view.style.transition = 'transform .3s ease-out';
+              st.tx = ntx; st.ty = nty; st.rot = r; st.scale = s; applyView();
+              setTimeout(function () { view.style.transition = ''; }, 350);
+              msg = 'Recalé ✓';
+            } else if (!auto) msg = 'Déjà bien calé ✓';
+          }
+        }
+        window.__regLast = { ms: Math.round(performance.now() - t0), pts: P ? P.length / 2 : 0, res: R && { inl: R.inl, cur: R.cur } };
+      } catch (e) { msg = 'Erreur de recalage'; }
+      regBusy = false; $('bReg').classList.remove('busy'); $('bRegLock').classList.remove('busy');
+      if (msg) toast(msg);
+    }, 40);
+  }
+  $('bReg').onclick = $('bRegLock').onclick = function () { recaler(false); };
+  $('bAuto').onclick = function () {
+    st.autoReg = !st.autoReg; syncUI(); save();
+    if (st.autoReg) askMotion();
+    toast(st.autoReg ? 'Recalage auto : après chaque déplacement du téléphone' : 'Recalage auto désactivé');
+  };
+
+  // Recalage auto : détecte un déplacement du téléphone (toute l'image change),
+  // puis recale dès que l'image redevient immobile.
+  //  - de préférence avec les capteurs de mouvement du téléphone ;
+  //  - sinon en comparant les images successives de la caméra.
+  var motC = document.createElement('canvas'), motPrev = null, moving = false, stillSince = 0;
+  var sensorAt = 0, sensorMove = 0, lastAcc = null, floorLv = 1;
+  motC.width = 128; motC.height = 128;
+  function askMotion() {                           // iPhone : autorisation demandée au premier appui
+    if (window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission === 'function')
+      DeviceMotionEvent.requestPermission().catch(function () {});
+  }
+  window.addEventListener('devicemotion', function (e) {
+    var r = e.rotationRate, a = e.accelerationIncludingGravity, m = 0;
+    if (r && r.alpha != null) m = Math.max(Math.abs(r.alpha), Math.abs(r.beta), Math.abs(r.gamma)) / 10;  // ~10°/s
+    if (a && a.x != null) {
+      if (lastAcc) m = Math.max(m, Math.hypot(a.x - lastAcc.x, a.y - lastAcc.y, a.z - lastAcc.z) / 1);    // ~1 m/s²
+      lastAcc = { x: a.x, y: a.y, z: a.z };
+    }
+    sensorAt = Date.now(); sensorMove = Math.max(sensorMove * 0.8, m);
+  });
+  function motionLevel() {                         // >1 : le téléphone bouge ; <0,3 : immobile
+    if (Date.now() - sensorAt < 500) return sensorMove;
+    var mx = motC.getContext('2d', { willReadFrequently: true });
+    mx.drawImage(cam, 0, 0, 128, 128);
+    var d = mx.getImageData(0, 0, 128, 128).data, g = new Float32Array(64 * 64), x, y, j, diff = 0, tex = 0;
+    for (y = 0; y < 128; y++) for (x = 0; x < 128; x++) {   // moyenne 2x2 : atténue le bruit du capteur
+      var i = (y * 128 + x) * 4;
+      g[(y >> 1) * 64 + (x >> 1)] += (d[i] + 2 * d[i + 1] + d[i + 2]) / 16;
+    }
+    var prevG = motPrev; motPrev = g;
+    if (!prevG) return 0;
+    for (j = 65; j < g.length; j++) {               // différence rapportée à la texture de l'image
+      diff += Math.abs(g[j] - prevG[j]);
+      tex += Math.abs(g[j] - g[j - 1]) + Math.abs(g[j] - g[j - 64]);
+    }
+    var lv = diff / (0.25 * tex + 64 * 64 * 2);
+    floorLv = Math.min(floorLv * 1.01, Math.max(lv, 0.02));   // niveau de bruit « au repos »
+    return lv / Math.max(1, floorLv * 3);
+  }
+  setInterval(function () {
+    if (!st.autoReg || !st.loaded || regBusy || st.view === 'img' || !cam.videoWidth || document.hidden) { motPrev = null; return; }
+    var lv = motionLevel(), now = Date.now();
+    if (lv > 1) { moving = true; stillSince = 0; }
+    else if (moving && lv < 0.3 && Object.keys(pts).length === 0) {
+      if (!stillSince) stillSince = now;
+      else if (now - stillSince > 700) { moving = false; stillSince = 0; recaler(true); }
+    } else stillSince = 0;
+    window.__motion = lv;
+  }, 150);
+  window.ARDessinDebug = { st: st, applyView: applyView, recaler: recaler, src: src };
+
+  /* ---------- Mode dessin (verrouillage) ---------- */
+  $('bLock').onclick = function () {
+    if (!st.loaded) { toast("Choisissez d'abord une image"); return; }
+    st.locked = true; pts = {}; prev = null; document.body.classList.add('locked');
+    toast('Image verrouillée — vous pouvez dessiner');
+  };
+  $('unlock').onclick = function () { st.locked = false; document.body.classList.remove('locked'); };
+
+  window.addEventListener('resize', applyView);
+  syncUI(); applyView(); startCam();
+
+  // Restaure la dernière image et son calage
+  if (hadSaved && window.indexedDB) {
+    db('readonly', function (s) { return s.get('image'); }).then(function (blob) {
+      if (!blob || st.loaded) return;
+      return decode(blob).then(function (bmp) { if (!st.loaded) { setImage(bmp, true); toast('Dernière image restaurée'); } });
+    }).catch(function () {});
+  }
+  // Fonctionnement hors ligne (nécessite un vrai certificat HTTPS)
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+})();
+</script>
+</body>
+</html>

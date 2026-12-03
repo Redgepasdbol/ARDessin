@@ -1,0 +1,11 @@
+# Certificat HTTPS local : propre à chaque PC, la clé ne doit jamais être publiée
+key.pem
+cert.pem
+
+# Dossiers et fichiers locaux
+Claude outputs/
+*.zip
+__pycache__/
+node_modules/
+.DS_Store
+Thumbs.db

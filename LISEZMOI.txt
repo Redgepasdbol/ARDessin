@@ -1,0 +1,61 @@
+AR DESSIN - mode d'emploi
+=========================
+
+DEMARRER (sur le PC)
+  1. Double-cliquez sur "Demarrer.bat".
+     Si Windows demande l'autorisation du pare-feu, cochez "Reseaux prives" et autorisez.
+  2. La fenetre affiche une adresse du type  https://192.168.1.25:8443
+
+SUR LE TELEPHONE (meme Wi-Fi que le PC)
+  1. Ouvrez cette adresse dans Chrome (Android) ou Safari (iPhone).
+     Tapez bien "https://" au debut.
+  2. Avertissement de securite : "Parametres avances" > "Continuer vers le site".
+     (Normal : le certificat est fait maison, tout reste sur votre reseau local.)
+  3. Autorisez la camera.
+
+UTILISER
+  - "Photo" ou "Importer" pour choisir l'image.
+  - 1 doigt : deplacer l'image.  2 doigts : zoomer et tourner.
+  - Reglages : Couleur / Noir & blanc / Trait, transparence, zoom, contraste ou details.
+  - Eclaircir : tire toutes les couleurs vers le blanc, sauf les tons noirs.
+  - Bouton "oeil" (en haut a gauche) : Superpose / Camera seule / Image seule.
+  - Mise au point (Android) : visez la feuille, laissez la camera faire le point,
+    puis touchez "Auto" pour passer en "Fixe". Le curseur permet d'ajuster a la main.
+    Sur iPhone, Safari ne permet pas de regler la mise au point : elle reste automatique.
+  - Outils : rotation 90 degres, miroir, inverser, grille, changer de camera, recentrer.
+  - "Dessiner" : verrouille l'image et masque les menus. "Deverrouiller" pour revenir.
+  - Posez le telephone sur un support stable, bien parallele a la feuille.
+
+GRAND DESSIN : RECALER SUR CE QUI EST DEJA DESSINE
+  Quand vous deplacez le telephone, l'application peut retrouver la bonne position
+  en reconnaissant les traits deja dessines sur la feuille.
+  - Placez le modele a la main la premiere fois, et dessinez quelques traits.
+  - Deplacez le telephone, puis touchez "Recaler" (en bas de l'ecran en mode Dessiner,
+    ou dans les reglages). Le modele se cale sur votre dessin.
+  - "Recalage auto : oui" : le recalage se fait tout seul des que le telephone
+    redevient immobile apres un deplacement. Sur iPhone, acceptez l'acces aux
+    "mouvements et orientation" quand il est demande.
+  Conseils : il faut quelques traits varies visibles a l'ecran (pas une seule ligne
+  droite) ; la main peut rester dans le champ. Si le calage n'est pas sur,
+  l'application garde la position et affiche "Calage incertain".
+
+MEMOIRE
+  Le telephone garde la derniere image, son calage et tous les reglages.
+  Si la page est fermee par erreur, rouvrez-la : tout revient en place.
+  (Pas en navigation privee, et la memoire est propre a chaque adresse.)
+
+UTILISER SANS RESEAU (et sans le PC) : GITHUB PAGES
+  Le depot contient de quoi publier automatiquement le dossier "app" sur GitHub Pages
+  (fichier .github/workflows/pages.yml). Une fois active :
+    1. Ouvrez https://VOTRE-NOM.github.io/NOM-DU-DEPOT/ une fois sur le telephone.
+    2. Menu du navigateur > "Ajouter a l'ecran d'accueil".
+  L'icone AR Dessin s'ouvre ensuite meme en mode avion, sans avertissement de securite.
+  Vos images ne sont jamais envoyees : tout le traitement se fait dans le telephone.
+
+EN CAS DE SOUCI
+  - La page ne s'ouvre pas : PC et telephone sur le meme Wi-Fi ? Pare-feu Windows autorise ?
+  - "Camera indisponible" : l'adresse doit commencer par https:// (pas http://).
+  - Port deja utilise : lancez  "py serveur.py 9443"  pour changer de port.
+
+Les fichiers cert.pem et key.pem servent uniquement au HTTPS local. Ils sont exclus du
+depot Git (.gitignore) et recrees automatiquement par Demarrer.bat s'ils manquent.
