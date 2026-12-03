@@ -311,7 +311,7 @@
   var toastT;
   function toast(t) {
     var el = $('toast'); el.textContent = t; el.classList.add('show');
-    clearTimeout(toastT); toastT = setTimeout(function () { el.classList.remove('show'); }, 2200);
+    clearTimeout(toastT); toastT = setTimeout(function () { el.classList.remove('show'); }, Math.max(2200, t.length * 60));
   }
   function alertBox(title, text) {
     $('msgTitle').textContent = title; $('msgText').textContent = text; $('msg').classList.remove('hidden');
@@ -864,13 +864,26 @@
       var p = C.cur ? [cur[0], cur[1], st.rot, st.scale] : [(C.ox + 0.5) * lc.k, (C.oy + 0.5) * lc.k, C.r, C.s];
       var R = patternSearch(p, [lc.k, lc.k, 2 * PI / 180, 0.04], lf.k * 0.25,
                             withPrior(function (t) { return fineCost(t, P, lf, fs); }), ND);
-      refined.push({ p: R.p, cost: R.f.cost });
+      refined.push({ p: R.p, cost: R.f.cost, inl: R.f.inl });
       if (!best || R.f.cost < best.f.cost) best = { p: R.p, f: R.f, cur: !!C.cur };
     });
-    // Ambigu si une autre position nettement différente colle presque aussi bien
+    // Écart (en px écran) entre deux placements, mesuré là où se trouvent les traits vus
+    var probes = [];
+    for (var pi = 0; pi < nAll; pi += Math.max(1, Math.floor(nAll / 24))) probes.push(P[3 * pi], P[3 * pi + 1]);
+    function screenGap(a, b) {
+      var ca = Math.cos(a[2]), sa = Math.sin(a[2]), cb = Math.cos(b[2]), sb = Math.sin(b[2]), sum = 0;
+      for (var j = 0; j < probes.length; j += 2) {
+        var qx = probes[j], qy = probes[j + 1];
+        var ax = a[0] + (ca * qx + sa * qy) / (fs * a[3]), ay = a[1] + (-sa * qx + ca * qy) / a[3];
+        var bx = b[0] + (cb * qx + sb * qy) / (fs * b[3]), by = b[1] + (-sb * qx + cb * qy) / b[3];
+        sum += Math.hypot(ax - bx, ay - by);
+      }
+      return sum / (probes.length / 2) * best.p[3];
+    }
+    // Ambigu seulement si une position vraiment différente (> 25 px à l'écran) explique
+    // presque autant de traits que la meilleure
     var ambiguous = refined.some(function (o) {
-      var far = Math.hypot(o.p[0] - best.p[0], o.p[1] - best.p[1]) > 8 * lf.k || Math.abs(o.p[2] - best.p[2]) > 0.05;
-      return far && o.cost < best.f.cost * 1.08;
+      return o.inl >= 0.9 * best.f.inl && screenGap(o.p, best.p) > 25;
     });
     // 3) finition sous-pixel sur la carte la plus précise
     var lp = M.precise;
@@ -898,6 +911,8 @@
           showAnalysis(P, R, R.inl >= need && !R.ambiguous);
           if (R.ambiguous) msg = 'Calage incertain (plusieurs positions possibles) : position inchangée';
           else if (R.inl < need) msg = 'Calage incertain : position inchangée';
+          if ((R.ambiguous || R.inl < need) && !st.regScale && !auto)
+            msg += '. Si le téléphone s’est éloigné ou rapproché, passez « Taille au recalage » en libre.';
           else {
             var s = R.p[3], r = R.p[2], vx = src.width / 2 - R.p[0], vy = src.height / 2 - R.p[1];
             var Dx = fs * s * vx, Dy = s * vy, ntx = Math.cos(r) * Dx - Math.sin(r) * Dy, nty = Math.sin(r) * Dx + Math.cos(r) * Dy;
