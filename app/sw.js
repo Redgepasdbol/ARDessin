@@ -1,6 +1,6 @@
 // Garde l'application en mémoire du téléphone pour qu'elle s'ouvre sans réseau.
 // Réseau d'abord (pour recevoir les mises à jour), copie locale sinon.
-const CACHE = 'ardessin-v4';
+const CACHE = 'ardessin-v5';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {

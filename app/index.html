@@ -223,6 +223,7 @@
     <button class="ib" id="bReset">Recentrer</button>
     <button class="ib" id="bReg">⌖ Recaler</button>
     <button class="ib wide" id="bAuto">Recalage auto : non</button>
+    <button class="ib full" id="bScale">Taille au recalage : fixe</button>
     <button class="ib full" id="bAna">Voir l'analyse du recalage</button>
   </div>
 </div>
@@ -265,11 +266,11 @@
   var st = {
     loaded: false, mode: 'color', opacity: 0.5, contrast: 50, detail: 50, light: 0, invert: false,
     tx: 0, ty: 0, scale: 1, rot: 0, flip: false, grid: false, locked: false,
-    facing: 'environment', torch: false, focusLock: false, focusDist: null, autoReg: false, analysis: false,
+    facing: 'environment', torch: false, focusLock: false, focusDist: null, autoReg: false, analysis: false, regScale: false,
     view: 'both'                               // 'both' = superposé, 'cam' = caméra seule, 'img' = image seule
   };
   var SAVED = ['mode', 'opacity', 'contrast', 'detail', 'light', 'invert', 'tx', 'ty', 'scale', 'rot', 'flip', 'grid',
-               'facing', 'focusLock', 'focusDist', 'autoReg'];
+               'facing', 'focusLock', 'focusDist', 'autoReg', 'regScale'];
 
   /* ---------- Mémoire (réglages + dernière image) ---------- */
   var KEY = 'ardessin.reglages', saveT = 0;
@@ -609,6 +610,8 @@
   }
   function syncUI() {                             // reflète l'état (restauré) dans les commandes
     $('bAuto').classList.toggle('on', st.autoReg);
+    $('bScale').textContent = 'Taille au recalage : ' + (st.regScale ? 'libre' : 'fixe');
+    $('bScale').classList.toggle('on', st.regScale);
     $('bAuto').textContent = 'Recalage auto : ' + (st.autoReg ? 'oui' : 'non');
     $('tRegLock').textContent = st.autoReg ? 'Recaler · auto' : 'Recaler';
     Array.prototype.forEach.call($('modes').children, function (c) { c.classList.toggle('on', c.dataset.mode === st.mode); });
@@ -801,11 +804,11 @@
     }
     return { cost: cost };
   }
-  function patternSearch(p, step, minStep, costFn) {
+  function patternSearch(p, step, minStep, costFn, nd) {
     var f = costFn(p), evals = 0;
     while (step[0] > minStep && evals < 500) {
       var improved = false;
-      for (var d = 0; d < 4; d++) for (var sg = -1; sg <= 1; sg += 2) {
+      for (var d = 0; d < (nd || 4); d++) for (var sg = -1; sg <= 1; sg += 2) {
         var t = p.slice(); t[d] = d === 3 ? p[3] * Math.exp(sg * step[3]) : p[d] + sg * step[d];
         var ft = costFn(t); evals++;
         if (ft.cost < f.cost) { p = t; f = ft; improved = true; }
@@ -826,7 +829,9 @@
     var pad = Math.round(Math.max(lc.w, lc.h) * 0.25), keep = 40, list = [], worst = Infinity;
     var ux = new Int32Array(n), uy = new Int32Array(n), ub = [];
     // 1) recherche globale grossière : toutes les positions, quelques rotations et tailles
-    var DR = [0, -4, 4, -8, 8, -12, 12], DS = [1, 0.9, 1.1];
+    var DR = [0, -4, 4, -8, 8, -12, 12], DS = st.regScale ? [1, 0.9, 1.1] : [1], ND = st.regScale ? 4 : 3, s0 = st.scale;
+    // taille libre : changer de taille « coûte » un peu, pour ne la changer que si ça colle nettement mieux
+    function withPrior(fn) { return function (t) { var r = fn(t); r.cost += 3 * nAll * Math.abs(Math.log(t[3] / s0)); return r; }; }
     for (var a = 0; a < DR.length; a++) for (var b = 0; b < DS.length; b++) {
       var r = st.rot + DR[a] * PI / 180, s = st.scale * DS[b], c = Math.cos(r), sn = Math.sin(r), i;
       for (i = 0; i < n; i++) {
@@ -858,7 +863,7 @@
     cands.forEach(function (C) {
       var p = C.cur ? [cur[0], cur[1], st.rot, st.scale] : [(C.ox + 0.5) * lc.k, (C.oy + 0.5) * lc.k, C.r, C.s];
       var R = patternSearch(p, [lc.k, lc.k, 2 * PI / 180, 0.04], lf.k * 0.25,
-                            function (t) { return fineCost(t, P, lf, fs); });
+                            withPrior(function (t) { return fineCost(t, P, lf, fs); }), ND);
       refined.push({ p: R.p, cost: R.f.cost });
       if (!best || R.f.cost < best.f.cost) best = { p: R.p, f: R.f, cur: !!C.cur };
     });
@@ -870,7 +875,7 @@
     // 3) finition sous-pixel sur la carte la plus précise
     var lp = M.precise;
     var F = patternSearch(best.p, [lf.k, lf.k, 0.5 * PI / 180, 0.01], lp.k * 0.05,
-                          function (t) { return preciseCost(t, P, lp, fs); });
+                          withPrior(function (t) { return preciseCost(t, P, lp, fs); }), ND);
     var fin = fineCost(F.p, P, lf, fs);
     return { p: F.p, inl: fin.inl / nAll, n: nAll, cur: best.cur, ambiguous: ambiguous, cover: M.cover };
   }
@@ -935,6 +940,11 @@
     x.strokeText(t, 12, 140); x.fillText(t, 12, 140);
     clearTimeout(anaT); anaT = setTimeout(function () { c.style.display = 'none'; }, 4000);
   }
+  $('bScale').onclick = function () {
+    st.regScale = !st.regScale; syncUI(); save();
+    toast(st.regScale ? 'Le recalage peut aussi changer la taille (téléphone qui s’éloigne ou se rapproche)'
+                      : 'Taille fixe : le recalage ne corrige que la position et la rotation');
+  };
   $('bAna').onclick = function () {
     st.analysis = !st.analysis; this.classList.toggle('on', st.analysis);
     toast(st.analysis ? 'Analyse affichée après chaque recalage' : 'Analyse masquée');

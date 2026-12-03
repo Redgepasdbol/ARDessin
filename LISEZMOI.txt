@@ -35,6 +35,11 @@ GRAND DESSIN : RECALER SUR CE QUI EST DEJA DESSINE
   - "Recalage auto : oui" : le recalage se fait tout seul des que le telephone
     redevient immobile apres un deplacement. Sur iPhone, acceptez l'acces aux
     "mouvements et orientation" quand il est demande.
+  - "Taille au recalage : fixe" (par defaut) : le recalage ne corrige que la position
+    et la rotation, la taille du modele ne bouge pas. Passez en "libre" seulement si
+    le telephone s'eloigne ou se rapproche de la feuille.
+  - "Voir l'analyse du recalage" : montre les traits reconnus (vert = sur le modele,
+    orange = hors modele, rouge = recalage refuse).
   Conseils : il faut quelques traits varies visibles a l'ecran (pas une seule ligne
   droite) ; la main peut rester dans le champ. Si le calage n'est pas sur,
   l'application garde la position et affiche "Calage incertain".
