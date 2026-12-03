@@ -88,6 +88,7 @@
   .tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .tools .ib { font-size: 13px; font-weight: 500; padding: 0 6px; }
   .tools .wide { grid-column: span 2; }
+  .tools .full { grid-column: span 3; }
   .hidden { display: none !important; }
 
   #welcome, #msg {
@@ -150,6 +151,7 @@
   <video id="cam" autoplay playsinline muted></video>
   <canvas id="img"></canvas>
   <div id="grid"></div>
+  <canvas id="ana" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none"></canvas>
 </div>
 
 <!-- Barre du haut -->
@@ -221,6 +223,7 @@
     <button class="ib" id="bReset">Recentrer</button>
     <button class="ib" id="bReg">⌖ Recaler</button>
     <button class="ib wide" id="bAuto">Recalage auto : non</button>
+    <button class="ib full" id="bAna">Voir l'analyse du recalage</button>
   </div>
 </div>
 
@@ -262,7 +265,7 @@
   var st = {
     loaded: false, mode: 'color', opacity: 0.5, contrast: 50, detail: 50, light: 0, invert: false,
     tx: 0, ty: 0, scale: 1, rot: 0, flip: false, grid: false, locked: false,
-    facing: 'environment', torch: false, focusLock: false, focusDist: null, autoReg: false,
+    facing: 'environment', torch: false, focusLock: false, focusDist: null, autoReg: false, analysis: false,
     view: 'both'                               // 'both' = superposé, 'cam' = caméra seule, 'img' = image seule
   };
   var SAVED = ['mode', 'opacity', 'contrast', 'detail', 'light', 'invert', 'tx', 'ty', 'scale', 'rot', 'flip', 'grid',
@@ -639,11 +642,13 @@
   };
 
   /* ---------- Recalage sur le dessin déjà fait ----------
-     Les traits sombres vus par la caméra (ce qui est déjà dessiné) sont comparés aux
-     traits du modèle : on cherche la position / rotation / taille du modèle qui les
-     superpose le mieux (« chamfer matching » sur une carte de distances). */
+     Les traits vus par la caméra (ce qui est déjà dessiné) sont comparés aux traits du modèle,
+     en tenant compte de leur DIRECTION (« chamfer orienté ») : un trait horizontal ne peut
+     correspondre qu'à un contour horizontal. On cherche la position / rotation / taille du
+     modèle qui les superpose le mieux. Les zones sans direction nette (textures, grain du
+     papier, bord flou d'une main) sont ignorées. */
   var regModel = null, regBusy = false;
-  var TAU_C = 4, TAU_F = 6, TAU_P = 8, MIN_PTS = 60;
+  var TAU_C = 4, TAU_F = 6, TAU_P = 8, MIN_PTS = 60, NB = 8, PI = Math.PI;
 
   function distMap(mask, w, h, cap) {             // distance (en cases) au trait le plus proche
     var d = new Float32Array(w * h), x, y, i, v, D = 1.4142;
@@ -671,80 +676,128 @@
     for (i = 0; i < d.length; i++) if (d[i] > cap) d[i] = cap;
     return d;
   }
-  function buildLevel(mask, W, H, long, cap) {
+  // Direction locale des traits (tenseur de structure) : th = direction du trait dans [0, π),
+  // coh = netteté de cette direction (0 = aucune, 1 = trait bien droit)
+  function orientation(g, W, H, rPre, rT) {
+    var b = rPre ? boxBlur(g, W, H, rPre) : g, n = W * H;
+    var jxx = new Float32Array(n), jyy = new Float32Array(n), jxy = new Float32Array(n), x, y, i;
+    for (y = 1; y < H - 1; y++) for (x = 1; x < W - 1; x++) {
+      i = y * W + x;
+      var gx = b[i + 1] - b[i - 1], gy = b[i + W] - b[i - W];
+      jxx[i] = gx * gx; jyy[i] = gy * gy; jxy[i] = gx * gy;
+    }
+    jxx = boxBlur(jxx, W, H, rT); jyy = boxBlur(jyy, W, H, rT); jxy = boxBlur(jxy, W, H, rT);
+    var th = new Float32Array(n), coh = new Float32Array(n);
+    for (i = 0; i < n; i++) {
+      var a = jxx[i] - jyy[i], c2 = 2 * jxy[i], tr = jxx[i] + jyy[i];
+      coh[i] = tr > 1e-3 ? Math.sqrt(a * a + c2 * c2) / tr : 0;
+      var t = 0.5 * Math.atan2(c2, a) + PI / 2;          // perpendiculaire au gradient
+      th[i] = t >= PI ? t - PI : t;
+    }
+    return { th: th, coh: coh };
+  }
+  function binOf(t) { t = t % PI; if (t < 0) t += PI; return Math.round(t * NB / PI) % NB; }
+
+  // Carte de distances par direction, à une résolution donnée (long = côté le plus long, en cases)
+  function buildLevel(mask, bins, W, H, long, cap, asBytes) {
     var k = Math.max(W, H) / long, gw = Math.max(1, Math.ceil(W / k)), gh = Math.max(1, Math.ceil(H / k));
-    var m = new Uint8Array(gw * gh), x, y;
+    var m = new Uint8Array(gw * gh), x, y, b, i;
     for (y = 0; y < H; y++) {
       var row = Math.min(gh - 1, Math.floor(y / k)) * gw, o = y * W;
-      for (x = 0; x < W; x++) if (mask[o + x]) m[row + Math.min(gw - 1, Math.floor(x / k))] = 1;
+      for (x = 0; x < W; x++) if (mask[o + x]) m[row + Math.min(gw - 1, Math.floor(x / k))] |= 1 << bins[o + x];
     }
-    return { k: k, w: gw, h: gh, dt: distMap(m, gw, gh, cap) };
+    var dto = [], near = 0, sub = new Uint8Array(gw * gh);
+    for (b = 0; b < NB; b++) {                          // tolérance : direction ± 1 cran (± 34°)
+      var bits = (1 << b) | (1 << ((b + 1) % NB)) | (1 << ((b + NB - 1) % NB));
+      for (i = 0; i < sub.length; i++) sub[i] = m[i] & bits ? 1 : 0;
+      var d = distMap(sub, gw, gh, cap);
+      for (i = 0; i < d.length; i++) if (d[i] <= 1.5) near++;
+      if (asBytes) { var q = new Uint8Array(d.length); for (i = 0; i < d.length; i++) q[i] = Math.round(d[i] * 25); dto.push(q); }
+      else dto.push(d);
+    }
+    return { k: k, w: gw, h: gh, dto: dto, scale: asBytes ? 1 / 25 : 1, cover: near / (NB * gw * gh) };
   }
   function getRegModel() {
     if (regModel) return regModel;
-    var sk = getSketch(), W = src.width, H = src.height, mask = new Uint8Array(sk.length), n = 0;
-    for (var i = 0; i < sk.length; i++) if (sk[i] > 0.1) { mask[i] = 1; n++; }
-    regModel = { n: n, coarse: buildLevel(mask, W, H, 128, TAU_C), fine: buildLevel(mask, W, H, 420, TAU_F),
-                 precise: buildLevel(mask, W, H, Math.min(900, Math.max(W, H)), TAU_P) };
+    var W = src.width, H = src.height, sk = getSketch(), i;
+    var O = orientation(getGray(), W, H, 1, Math.max(2, Math.round(Math.max(W, H) / 350)));
+    // Traits du modèle : nettement plus sombres que leur voisinage ET de direction nette.
+    // Seuil relevé si besoin pour ne garder que 10 % de l'image au maximum (photos très chargées).
+    var hist = new Uint32Array(256), tot = 0;
+    for (i = 0; i < sk.length; i++) if (O.coh[i] > 0.4 && sk[i] > 0.06) { hist[Math.min(255, sk[i] * 255 | 0)]++; tot++; }
+    var thr = 255, acc = 0;
+    while (thr > 15 && acc + hist[thr] < W * H * 0.10) acc += hist[thr--];
+    var t = Math.max(0.08, thr / 255), mask = new Uint8Array(W * H), bins = new Uint8Array(W * H), n = 0;
+    for (i = 0; i < sk.length; i++) if (O.coh[i] > 0.4 && sk[i] >= t) { mask[i] = 1; bins[i] = binOf(O.th[i]); n++; }
+    regModel = {
+      n: n,
+      coarse: buildLevel(mask, bins, W, H, 128, TAU_C),
+      fine: buildLevel(mask, bins, W, H, 420, TAU_F),
+      precise: buildLevel(mask, bins, W, H, Math.min(900, Math.max(W, H)), TAU_P, true)
+    };
+    regModel.cover = regModel.fine.cover;   // score qu'obtiendraient des points tirés au hasard
     return regModel;
   }
 
-  // Points de trait vus par la caméra, en pixels écran relatifs au centre de l'écran
+  // Points de trait vus par la caméra : [x, y, direction] en pixels écran relatifs au centre
   var grabC = document.createElement('canvas');
   function cameraPoints(maxN) {
     var vw = cam.videoWidth, vh = cam.videoHeight;
     if (!vw || !vh || cam.readyState < 2) return null;
-    var gs = Math.min(1, 360 / Math.max(vw, vh)), gw = Math.round(vw * gs), gh = Math.round(vh * gs);
+    var gs = Math.min(1, 640 / Math.max(vw, vh)), gw = Math.round(vw * gs), gh = Math.round(vh * gs);
     grabC.width = gw; grabC.height = gh;
     var gx = grabC.getContext('2d', { willReadFrequently: true });
     gx.drawImage(cam, 0, 0, gw, gh);
     var d = gx.getImageData(0, 0, gw, gh).data, g = new Float32Array(gw * gh), i, j;
     for (i = 0, j = 0; j < g.length; i += 4, j++) g[j] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-    var soft = boxBlur(g, gw, gh, 1), mid = boxBlur(g, gw, gh, 3), wide = boxBlur(g, gw, gh, 6);
+    var mid = boxBlur(g, gw, gh, 2), wide = boxBlur(g, gw, gh, 8), O = orientation(g, gw, gh, 1, 3);
     var W = stage.clientWidth, H = stage.clientHeight, c = Math.max(W / vw, H / vh) / gs;
     var mir = st.facing === 'user', all = [];
-    for (var y = 2; y < gh - 2; y++) for (var x = 2; x < gw - 2; x++) {
+    for (var y = 3; y < gh - 3; y++) for (var x = 3; x < gw - 3; x++) {
       j = y * gw + x;
-      if (wide[j] < 50 || 1 - (soft[j] + 1) / (wide[j] + 1) < 0.1) continue;   // pas un trait (ou zone trop sombre)
-      if (1 - (soft[j] + 1) / (mid[j] + 1) < 0.04) continue;                   // bande épaisse (main, ombre, gros objet)
-      var qx = (x - gw / 2) * c, qy = (y - gh / 2) * c;
-      if (mir) qx = -qx;
-      if (Math.abs(qx) <= W / 2 && Math.abs(qy) <= H / 2) all.push(qx, qy);
+      if (wide[j] < 50 || 1 - (g[j] + 1) / (wide[j] + 1) < 0.07) continue;     // pas un trait (ou zone trop sombre)
+      if (1 - (g[j] + 1) / (mid[j] + 1) < 0.035) continue;                     // bande épaisse (main, ombre, gros objet)
+      if (O.coh[j] < 0.35) continue;                                           // pas de direction nette (grain, tache)
+      var qx = (x - gw / 2) * c, qy = (y - gh / 2) * c, th = O.th[j];
+      if (mir) { qx = -qx; th = PI - th; }
+      if (Math.abs(qx) <= W / 2 && Math.abs(qy) <= H / 2) all.push(qx, qy, th);
     }
-    var n = all.length / 2;
+    var n = all.length / 3;
     if (n <= maxN) return new Float32Array(all);
-    var out = new Float32Array(maxN * 2), seed = 12345;            // tirage pseudo-aléatoire reproductible
+    var out = new Float32Array(maxN * 3), seed = 12345;            // tirage pseudo-aléatoire reproductible
     for (i = 0; i < maxN; i++) {
       seed = (seed * 1103515245 + 12345) & 0x7fffffff;
       var p = Math.floor(seed / 0x7fffffff * n);
-      out[2 * i] = all[2 * p]; out[2 * i + 1] = all[2 * p + 1];
+      out[3 * i] = all[3 * p]; out[3 * i + 1] = all[3 * p + 1]; out[3 * i + 2] = all[3 * p + 2];
     }
     return out;
   }
+  // direction d'un trait de l'écran, exprimée dans le repère du modèle
+  function modelAngle(th, r, fs) { return fs > 0 ? th - r : PI - (th - r); }
 
-  // Coût fin : somme des distances tronquées ; p = [ox, oy, rot, échelle] où (ox, oy) est
-  // le point du modèle (px) sous le centre de l'écran
+  // Coût : somme des distances tronquées au trait de même direction ; p = [ox, oy, rot, échelle]
+  // où (ox, oy) est le point du modèle (px) sous le centre de l'écran
   function fineCost(p, P, lev, fs) {
     var c = Math.cos(p[2]), sn = Math.sin(p[2]), isx = 1 / (fs * p[3]), isy = 1 / p[3];
-    var k = lev.k, w = lev.w, h = lev.h, dt = lev.dt, cost = 0, inl = 0;
-    for (var i = 0; i < P.length; i += 2) {
+    var k = lev.k, w = lev.w, h = lev.h, dto = lev.dto, cost = 0, inl = 0;
+    for (var i = 0; i < P.length; i += 3) {
       var qx = P[i], qy = P[i + 1];
       var x = Math.floor((p[0] + (c * qx + sn * qy) * isx) / k), y = Math.floor((p[1] + (-sn * qx + c * qy) * isy) / k);
-      var v = (x < 0 || y < 0 || x >= w || y >= h) ? TAU_F : dt[y * w + x];
+      var v = (x < 0 || y < 0 || x >= w || y >= h) ? TAU_F : dto[binOf(modelAngle(P[i + 2], p[2], fs))][y * w + x];
       cost += v; if (v <= 1.5) inl++;
     }
     return { cost: cost, inl: inl };
   }
   function preciseCost(p, P, lev, fs) {            // même chose, carte interpolée (sous-pixel)
     var c = Math.cos(p[2]), sn = Math.sin(p[2]), isx = 1 / (fs * p[3]), isy = 1 / p[3];
-    var ik = 1 / lev.k, w = lev.w, h = lev.h, dt = lev.dt, cost = 0;
-    for (var i = 0; i < P.length; i += 2) {
+    var ik = 1 / lev.k, w = lev.w, h = lev.h, sc = lev.scale, cost = 0;
+    for (var i = 0; i < P.length; i += 3) {
       var qx = P[i], qy = P[i + 1];
       var fx = (p[0] + (c * qx + sn * qy) * isx) * ik - 0.5, fy = (p[1] + (-sn * qx + c * qy) * isy) * ik - 0.5;
       var x = Math.floor(fx), y = Math.floor(fy);
       if (x < 0 || y < 0 || x >= w - 1 || y >= h - 1) { cost += TAU_P; continue; }
-      var ax = fx - x, ay = fy - y, j = y * w + x;
-      cost += (dt[j] * (1 - ax) + dt[j + 1] * ax) * (1 - ay) + (dt[j + w] * (1 - ax) + dt[j + w + 1] * ax) * ay;
+      var dt = lev.dto[binOf(modelAngle(P[i + 2], p[2], fs))], ax = fx - x, ay = fy - y, j = y * w + x;
+      cost += ((dt[j] * (1 - ax) + dt[j + 1] * ax) * (1 - ay) + (dt[j + w] * (1 - ax) + dt[j + w + 1] * ax) * ay) * sc;
     }
     return { cost: cost };
   }
@@ -767,25 +820,26 @@
   }
 
   function register(P) {
-    var M = getRegModel(), fs = st.flip ? -1 : 1, lc = M.coarse, n = P.length / 2;
-    var cur = centerToModel(fs), curG = [cur[0] / lc.k, cur[1] / lc.k], nAll = n;
-    n = Math.min(n, 300);                           // la recherche grossière se contente de 300 points
+    var M = getRegModel(), fs = st.flip ? -1 : 1, lc = M.coarse, nAll = P.length / 3;
+    var cur = centerToModel(fs), curG = [cur[0] / lc.k, cur[1] / lc.k];
+    var n = Math.min(nAll, 300);                    // la recherche grossière se contente de 300 points
     var pad = Math.round(Math.max(lc.w, lc.h) * 0.25), keep = 40, list = [], worst = Infinity;
-    var ux = new Int32Array(n), uy = new Int32Array(n);
+    var ux = new Int32Array(n), uy = new Int32Array(n), ub = [];
     // 1) recherche globale grossière : toutes les positions, quelques rotations et tailles
     var DR = [0, -4, 4, -8, 8, -12, 12], DS = [1, 0.9, 1.1];
     for (var a = 0; a < DR.length; a++) for (var b = 0; b < DS.length; b++) {
-      var r = st.rot + DR[a] * Math.PI / 180, s = st.scale * DS[b], c = Math.cos(r), sn = Math.sin(r), i;
+      var r = st.rot + DR[a] * PI / 180, s = st.scale * DS[b], c = Math.cos(r), sn = Math.sin(r), i;
       for (i = 0; i < n; i++) {
-        var qx = P[2 * i], qy = P[2 * i + 1];
+        var qx = P[3 * i], qy = P[3 * i + 1];
         ux[i] = Math.round((c * qx + sn * qy) / (fs * s) / lc.k); uy[i] = Math.round((-sn * qx + c * qy) / s / lc.k);
+        ub[i] = lc.dto[binOf(modelAngle(P[3 * i + 2], r, fs))];
       }
-      var base = (a ? 1 : 0) + (b ? 1 : 0), w = lc.w, h = lc.h, dt = lc.dt;
+      var base = (a ? 1 : 0) + (b ? 1 : 0), w = lc.w, h = lc.h;
       for (var oy = -pad; oy < h + pad; oy++) for (var ox = -pad; ox < w + pad; ox++) {
         var cost = base + 0.05 * Math.hypot(ox - curG[0], oy - curG[1]);
         for (i = 0; i < n && cost < worst; i++) {
           var x = ux[i] + ox, y = uy[i] + oy;
-          cost += (x < 0 || y < 0 || x >= w || y >= h) ? TAU_C : dt[y * w + x];
+          cost += (x < 0 || y < 0 || x >= w || y >= h) ? TAU_C : ub[i][y * w + x];
         }
         if (cost >= worst) continue;
         list.push({ cost: cost, ox: ox, oy: oy, r: r, s: s });
@@ -799,20 +853,26 @@
       if (!dup) cands.push(L);
     }
     // 2) affinage fin de chaque candidat (recherche par motifs)
-    var lf = M.fine, best = null;
+    var lf = M.fine, best = null, refined = [];
     cands.push({ cur: true });
     cands.forEach(function (C) {
       var p = C.cur ? [cur[0], cur[1], st.rot, st.scale] : [(C.ox + 0.5) * lc.k, (C.oy + 0.5) * lc.k, C.r, C.s];
-      var R = patternSearch(p, [lc.k, lc.k, 2 * Math.PI / 180, 0.04], lf.k * 0.25,
+      var R = patternSearch(p, [lc.k, lc.k, 2 * PI / 180, 0.04], lf.k * 0.25,
                             function (t) { return fineCost(t, P, lf, fs); });
+      refined.push({ p: R.p, cost: R.f.cost });
       if (!best || R.f.cost < best.f.cost) best = { p: R.p, f: R.f, cur: !!C.cur };
+    });
+    // Ambigu si une autre position nettement différente colle presque aussi bien
+    var ambiguous = refined.some(function (o) {
+      var far = Math.hypot(o.p[0] - best.p[0], o.p[1] - best.p[1]) > 8 * lf.k || Math.abs(o.p[2] - best.p[2]) > 0.05;
+      return far && o.cost < best.f.cost * 1.08;
     });
     // 3) finition sous-pixel sur la carte la plus précise
     var lp = M.precise;
-    var F = patternSearch(best.p, [lf.k, lf.k, 0.5 * Math.PI / 180, 0.01], lp.k * 0.05,
+    var F = patternSearch(best.p, [lf.k, lf.k, 0.5 * PI / 180, 0.01], lp.k * 0.05,
                           function (t) { return preciseCost(t, P, lp, fs); });
     var fin = fineCost(F.p, P, lf, fs);
-    return { p: F.p, inl: fin.inl / nAll, n: nAll, cur: best.cur };
+    return { p: F.p, inl: fin.inl / nAll, n: nAll, cur: best.cur, ambiguous: ambiguous, cover: M.cover };
   }
 
   function recaler(auto) {
@@ -826,10 +886,13 @@
       try {
         var P = cameraPoints(400);
         if (!P) msg = 'Caméra pas prête';
-        else if (P.length / 2 < MIN_PTS) msg = 'Pas assez de traits dessinés à l’écran';
+        else if (P.length / 3 < MIN_PTS) { msg = 'Pas assez de traits dessinés à l’écran'; showAnalysis(P, null, false); }
         else {
           var R = register(P), fs = st.flip ? -1 : 1;
-          if (R.inl < (auto ? 0.5 : 0.4)) msg = 'Calage incertain : position inchangée';
+          var need = Math.max(auto ? 0.5 : 0.4, R.cover + (auto ? 0.35 : 0.3));
+          showAnalysis(P, R, R.inl >= need && !R.ambiguous);
+          if (R.ambiguous) msg = 'Calage incertain (plusieurs positions possibles) : position inchangée';
+          else if (R.inl < need) msg = 'Calage incertain : position inchangée';
           else {
             var s = R.p[3], r = R.p[2], vx = src.width / 2 - R.p[0], vy = src.height / 2 - R.p[1];
             var Dx = fs * s * vx, Dy = s * vy, ntx = Math.cos(r) * Dx - Math.sin(r) * Dy, nty = Math.sin(r) * Dx + Math.cos(r) * Dy;
@@ -842,12 +905,40 @@
             } else if (!auto) msg = 'Déjà bien calé ✓';
           }
         }
-        window.__regLast = { ms: Math.round(performance.now() - t0), pts: P ? P.length / 2 : 0, res: R && { inl: R.inl, cur: R.cur } };
+        window.__regLast = { ms: Math.round(performance.now() - t0), pts: P ? P.length / 3 : 0, res: R && { inl: R.inl, cur: R.cur } };
       } catch (e) { msg = 'Erreur de recalage'; }
       regBusy = false; $('bReg').classList.remove('busy'); $('bRegLock').classList.remove('busy');
       if (msg) toast(msg);
     }, 40);
   }
+  // Points verts : traits détectés qui tombent sur le modèle ; orange : traits détectés hors modèle
+  // (main, ombre, autre trait...) ; rouge : recalage refusé.
+  var anaT = 0;
+  function showAnalysis(P, R, ok) {
+    if (!st.analysis) return;
+    var c = $('ana'), W = stage.clientWidth, H = stage.clientHeight, dpr = Math.min(2, window.devicePixelRatio || 1);
+    c.width = W * dpr; c.height = H * dpr; c.style.display = 'block';
+    var x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, H);
+    var lf = getRegModel().fine, fs = st.flip ? -1 : 1, p = R && R.p;
+    for (var i = 0; i < P.length; i += 3) {
+      var col = '#ff3b30';
+      if (p && ok) {
+        var co = Math.cos(p[2]), sn = Math.sin(p[2]), qx = P[i], qy = P[i + 1];
+        var gx = Math.floor((p[0] + (co * qx + sn * qy) / (fs * p[3])) / lf.k), gy = Math.floor((p[1] + (-sn * qx + co * qy) / p[3]) / lf.k);
+        var on = gx >= 0 && gy >= 0 && gx < lf.w && gy < lf.h && lf.dto[binOf(modelAngle(P[i + 2], p[2], fs))][gy * lf.w + gx] <= 1.5;
+        col = on ? '#30d158' : '#ff9f0a';
+      }
+      x.fillStyle = col; x.fillRect(P[i] + W / 2 - 2, P[i + 1] + H / 2 - 2, 4, 4);
+    }
+    x.font = '600 13px system-ui'; x.fillStyle = '#fff'; x.strokeStyle = '#000'; x.lineWidth = 3;
+    var t = (P.length / 3) + ' points' + (R ? ' · ' + Math.round(R.inl * 100) + ' % sur le modèle (hasard : ' + Math.round(R.cover * 100) + ' %)' + (R.ambiguous ? ' · ambigu' : '') : '');
+    x.strokeText(t, 12, 140); x.fillText(t, 12, 140);
+    clearTimeout(anaT); anaT = setTimeout(function () { c.style.display = 'none'; }, 4000);
+  }
+  $('bAna').onclick = function () {
+    st.analysis = !st.analysis; this.classList.toggle('on', st.analysis);
+    toast(st.analysis ? 'Analyse affichée après chaque recalage' : 'Analyse masquée');
+  };
   $('bReg').onclick = $('bRegLock').onclick = function () { recaler(false); };
   $('bAuto').onclick = function () {
     st.autoReg = !st.autoReg; syncUI(); save();
@@ -904,7 +995,11 @@
     } else stillSince = 0;
     window.__motion = lv;
   }, 150);
-  window.ARDessinDebug = { st: st, applyView: applyView, recaler: recaler, src: src };
+  window.ARDessinDebug = { st: st, applyView: applyView, recaler: recaler, src: src,
+    // outil de test : coût fin d'un placement donné, sur les traits vus par la caméra
+    costOf: function (S) { var fs = S.flip ? -1 : 1, c = Math.cos(S.rot), sn = Math.sin(S.rot), qx = -S.tx, qy = -S.ty;
+      var p = [src.width / 2 + (c * qx + sn * qy) / (fs * S.scale), src.height / 2 + (-sn * qx + c * qy) / S.scale, S.rot, S.scale];
+      var P = cameraPoints(400), f = fineCost(p, P, getRegModel().fine, fs); return { cost: f.cost, inl: f.inl / (P.length / 3) }; } };
 
   /* ---------- Mode dessin (verrouillage) ---------- */
   $('bLock').onclick = function () {
