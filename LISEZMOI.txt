@@ -16,7 +16,13 @@ SUR LE TELEPHONE (meme Wi-Fi que le PC)
 UTILISER
   - "Photo" ou "Importer" pour choisir l'image.
   - 1 doigt : deplacer l'image.  2 doigts : zoomer et tourner.
-  - Reglages : Couleur / Noir & blanc / Trait, transparence, zoom, contraste ou details.
+  - Modes : Couleur / N&B (contraste) / Tons (2 a 8 niveaux de gris, pour reperer
+    les zones a peindre) / Trait (details) / Pochoir (seuil, noir ou rien).
+    En Trait et Pochoir, choisissez la couleur du trait : un trait rouge ou bleu
+    se distingue mieux de vos propres traits au crayon.
+  - Zoom : jusqu'a 2000 % (au doigt ou avec le curseur).
+  - "Plus de reglages" : eclaircir, mise au point, outils et recalage.
+    Les menus s'effacent pendant que vous deplacez ou zoomez l'image.
   - Eclaircir : tire toutes les couleurs vers le blanc, sauf les tons noirs.
   - Bouton "oeil" (en haut a gauche) : Superpose / Camera seule / Image seule.
   - Mise au point (Android) : visez la feuille, laissez la camera faire le point,

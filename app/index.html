@@ -96,7 +96,10 @@
   }
   input[type=range]::-moz-range-thumb { width: 24px; height: 24px; border-radius: 50%; background: var(--accent); border: 2px solid #000; }
   .seg { display: flex; flex: 1; background: rgba(255,255,255,.09); border-radius: 12px; padding: 3px; gap: 3px; }
-  .seg button { flex: 1; height: 40px; border-radius: 9px; font-weight: 600; }
+  .seg button { flex: 1; min-width: 0; height: 40px; border-radius: 9px; font-weight: 600; font-size: 13px; padding: 0 2px; }
+  .inks { flex: 1; display: flex; justify-content: space-between; gap: 6px; }
+  .inks button { width: 34px; height: 34px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); }
+  .inks button.on { border: 3px solid var(--accent); box-shadow: 0 0 0 2px #000 inset; }
   .seg button.on { background: var(--accent); color: var(--accent-txt); }
   .tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .tools .ib { font-size: 13px; font-weight: 500; padding: 0 6px; }
@@ -195,8 +198,10 @@
   <div class="row">
     <div class="seg" id="modes">
       <button data-mode="color" class="on">Couleur</button>
-      <button data-mode="bw">Noir &amp; blanc</button>
+      <button data-mode="bw">N&amp;B</button>
+      <button data-mode="tones">Tons</button>
       <button data-mode="line">Trait</button>
+      <button data-mode="stencil">Pochoir</button>
     </div>
   </div>
   <div class="row">
@@ -209,13 +214,24 @@
     <input type="range" id="sZoom" min="-100" max="100" value="0">
     <output id="oZoom">100%</output>
   </div>
-  <button id="bMore" aria-expanded="false">Plus de réglages <span id="moreArrow">▾</span></button>
-  <div id="more">
   <div class="row" id="rowDetail">
     <label for="sDetail" id="lDetail">Contraste</label>
     <input type="range" id="sDetail" min="0" max="100" value="50">
     <output id="oDetail">50</output>
   </div>
+  <div class="row hidden" id="rowInk">
+    <label>Couleur du trait</label>
+    <div class="inks" id="inks">
+      <button data-ink="#000000" style="background:#000" aria-label="Noir"></button>
+      <button data-ink="#ffffff" style="background:#fff" aria-label="Blanc"></button>
+      <button data-ink="#ff2d2d" style="background:#ff2d2d" aria-label="Rouge"></button>
+      <button data-ink="#1e6bff" style="background:#1e6bff" aria-label="Bleu"></button>
+      <button data-ink="#00c853" style="background:#00c853" aria-label="Vert"></button>
+      <button data-ink="#ffd600" style="background:#ffd600" aria-label="Jaune"></button>
+    </div>
+  </div>
+  <button id="bMore" aria-expanded="false">Plus de réglages <span id="moreArrow">▾</span></button>
+  <div id="more">
   <div class="row" id="rowLight">
     <label for="sLight">Éclaircir</label>
     <input type="range" id="sLight" min="0" max="100" value="0">
@@ -281,11 +297,12 @@
 
   var st = {
     loaded: false, mode: 'color', opacity: 0.5, contrast: 50, detail: 50, light: 0, invert: false,
+    levels: 4, thresh: 50, ink: '#000000',
     tx: 0, ty: 0, scale: 1, rot: 0, flip: false, grid: false, locked: false,
     facing: 'environment', torch: false, focusLock: false, focusDist: null, autoReg: false, analysis: false, regScale: false, panelMore: false,
     view: 'both'                               // 'both' = superposé, 'cam' = caméra seule, 'img' = image seule
   };
-  var SAVED = ['mode', 'opacity', 'contrast', 'detail', 'light', 'invert', 'tx', 'ty', 'scale', 'rot', 'flip', 'grid',
+  var SAVED = ['mode', 'opacity', 'contrast', 'detail', 'light', 'invert', 'levels', 'thresh', 'ink', 'tx', 'ty', 'scale', 'rot', 'flip', 'grid',
                'facing', 'focusLock', 'focusDist', 'autoReg', 'regScale', 'panelMore'];
 
   /* ---------- Mémoire (réglages + dernière image) ---------- */
@@ -458,7 +475,7 @@
       c.fillStyle = '#fff'; c.fillRect(0, 0, src.width, src.height);   // fond blanc pour les PNG transparents
       c.drawImage(bmp, 0, 0, src.width, src.height);
       if (bmp.close) bmp.close();
-      gray = sketch = null; regModel = null; st.loaded = true; document.body.classList.add('has-img');
+      gray = sketch = graySoft = grayStencil = null; regModel = null; st.loaded = true; document.body.classList.add('has-img');
       view.width = src.width; view.height = src.height; view.style.display = 'block';
       $('welcome').classList.add('hidden'); panel.classList.remove('hidden'); $('bView').classList.remove('hidden');
       if (restored) applyView(); else resetView();
@@ -525,13 +542,30 @@
     save();
     var w = src.width, h = src.height, ctx = view.getContext('2d');
     var out = ctx.createImageData(w, h), o = out.data, i, j, v;
+    var ink = inkRGB();
     if (st.mode === 'line') {
       var s = getSketch();
       var thr = 0.22 - 0.2 * (st.detail / 100);        // plus de détail = seuil plus bas
-      var gain = 255 / 0.07, col = st.invert ? 255 : 0;
+      var gain = 255 / 0.07;
       for (i = 0, j = 0; j < s.length; i += 4, j++) {
         v = (s[j] - thr) * gain;
-        o[i] = o[i + 1] = o[i + 2] = col; o[i + 3] = v < 0 ? 0 : v > 255 ? 255 : v;
+        o[i] = ink[0]; o[i + 1] = ink[1]; o[i + 2] = ink[2]; o[i + 3] = v < 0 ? 0 : v > 255 ? 255 : v;
+      }
+    } else if (st.mode === 'stencil') {
+      // Pochoir : tout ce qui est plus sombre que le seuil est « encré », le reste est transparent
+      var gs = getGrayStencil(), t = 255 * st.thresh / 100, sg = st.invert ? -1 : 1;
+      for (i = 0, j = 0; j < gs.length; i += 4, j++) {
+        v = (t - gs[j]) * sg * 12 + 128;                  // bord adouci sur quelques niveaux
+        o[i] = ink[0]; o[i + 1] = ink[1]; o[i + 2] = ink[2]; o[i + 3] = v < 0 ? 0 : v > 255 ? 255 : v;
+      }
+    } else if (st.mode === 'tones') {
+      // Tons : quelques niveaux de gris seulement (zones claires / moyennes / sombres)
+      var gt = getGraySoft(), n = Math.max(2, Math.min(8, st.levels)), Lt = lightLut();
+      for (i = 0, j = 0; j < gt.length; i += 4, j++) {
+        v = gt[j]; v += (255 - v) * Lt[v | 0];
+        v = Math.round(v / 255 * (n - 1)) * 255 / (n - 1);
+        if (st.invert) v = 255 - v;
+        o[i] = o[i + 1] = o[i + 2] = v; o[i + 3] = 255;
       }
     } else if (st.mode === 'bw') {
       var g = getGray(), c = Math.pow(4, (st.contrast - 50) / 50), L = lightLut();   // contraste 0,25x à 4x
@@ -555,6 +589,18 @@
     }
     ctx.putImageData(out, 0, 0);
   }
+  // Couleur du trait (modes Trait et Pochoir) ; « Inverser » en Trait donne la couleur complémentaire
+  function inkRGB() {
+    var h = st.ink || '#000000', c = [parseInt(h.substr(1, 2), 16), parseInt(h.substr(3, 2), 16), parseInt(h.substr(5, 2), 16)];
+    return st.mode === 'line' && st.invert ? [255 - c[0], 255 - c[1], 255 - c[2]] : c;
+  }
+  var graySoft = null;                              // gris légèrement lissé (évite le « grain » en Tons et Pochoir)
+  function getGraySoft() { if (!graySoft) graySoft = boxBlur(getGray(), src.width, src.height, 1); return graySoft; }
+  var grayStencil = null;                           // plus lissé pour le Pochoir : zones nettes, sans grain
+  function getGrayStencil() {
+    if (!grayStencil) grayStencil = boxBlur(getGray(), src.width, src.height, Math.max(2, Math.round(Math.max(src.width, src.height) / 400)));
+    return grayStencil;
+  }
   var renderT = 0;
   function renderSoon() { if (!renderT) renderT = requestAnimationFrame(function () { renderT = 0; render(); }); }
 
@@ -569,15 +615,17 @@
     view.style.opacity = imgOnly ? 1 : st.opacity;
     view.style.visibility = st.view === 'cam' ? 'hidden' : 'visible';
     cam.style.visibility = imgOnly ? 'hidden' : 'visible';
-    stage.style.background = imgOnly ? (st.invert && st.mode === 'line' ? '#000' : '#fff') : '#000';
+    var inkMode = st.mode === 'line' || st.mode === 'stencil', ik = inkRGB();
+    stage.style.background = imgOnly ? (inkMode && ik[0] * .3 + ik[1] * .59 + ik[2] * .11 > 150 ? '#000' : '#fff') : '#000';
     view.style.transform = 'translate(-50%,-50%) translate(' + st.tx + 'px,' + st.ty + 'px) rotate(' + st.rot +
       'rad) scale(' + (st.flip ? -st.scale : st.scale) + ',' + st.scale + ')';
     var rel = st.scale / fitScale();
-    $('sZoom').value = Math.max(-100, Math.min(100, Math.log(rel) / Math.log(6) * 100));
+    $('sZoom').value = Math.max(-100, Math.min(100, Math.log(rel) / Math.log(rel < 1 ? ZOOM_MIN : ZOOM_MAX) * 100));
     $('oZoom').textContent = Math.round(rel * 100) + '%';
   }
   function resetView() { st.tx = st.ty = st.rot = 0; st.flip = false; st.scale = fitScale(); applyView(); }
-  function clampScale(s) { var f = fitScale(); return Math.max(f / 6, Math.min(f * 6, s)); }
+  var ZOOM_MIN = 6, ZOOM_MAX = 20;                  // de 1/6 à 20 fois la taille « ajustée à l'écran »
+  function clampScale(s) { var f = fitScale(); return Math.max(f / ZOOM_MIN, Math.min(f * ZOOM_MAX, s)); }
 
   // Gestes : 1 doigt = déplacer, 2 doigts = zoomer et tourner
   var pts = {}, prev = null;
@@ -625,12 +673,22 @@
   document.addEventListener('gesturestart', function (e) { e.preventDefault(); });   // bloque le zoom de page iOS
 
   /* ---------- Réglages ---------- */
+  // Le curseur « du mode » change de rôle selon le mode choisi
+  var MODE_SLIDER = {
+    bw:      { key: 'contrast', label: 'Contraste', min: 0, max: 100 },
+    tones:   { key: 'levels',   label: 'Niveaux',   min: 2, max: 8 },
+    line:    { key: 'detail',   label: 'Détails',   min: 0, max: 100 },
+    stencil: { key: 'thresh',   label: 'Seuil',     min: 0, max: 100 }
+  };
   function syncDetail() {
-    var line = st.mode === 'line', v = line ? st.detail : st.contrast;
-    $('rowDetail').classList.toggle('hidden', st.mode === 'color');
-    $('rowLight').classList.toggle('hidden', line);
-    $('lDetail').textContent = line ? 'Détails' : 'Contraste';
-    $('sDetail').value = v; $('oDetail').textContent = v;
+    var m = MODE_SLIDER[st.mode], ink = st.mode === 'line' || st.mode === 'stencil';
+    $('rowDetail').classList.toggle('hidden', !m);
+    $('rowLight').classList.toggle('hidden', ink);
+    $('rowInk').classList.toggle('hidden', !ink);
+    Array.prototype.forEach.call($('inks').children, function (b) { b.classList.toggle('on', b.dataset.ink === st.ink); });
+    if (!m) return;
+    var s = $('sDetail'); $('lDetail').textContent = m.label;
+    s.min = m.min; s.max = m.max; s.step = 1; s.value = st[m.key]; $('oDetail').textContent = st[m.key];
   }
   function syncUI() {                             // reflète l'état (restauré) dans les commandes
     panel.classList.toggle('more', st.panelMore);
@@ -655,8 +713,15 @@
     syncUI(); applyView(); render();
   });
   $('sOpacity').oninput = function () { st.opacity = this.value / 100; $('oOpacity').textContent = this.value + '%'; applyView(); };
-  $('sZoom').oninput = function () { st.scale = fitScale() * Math.pow(6, this.value / 100); applyView(); };
-  $('sDetail').oninput = function () { st[st.mode === 'line' ? 'detail' : 'contrast'] = +this.value; $('oDetail').textContent = this.value; renderSoon(); };
+  $('sZoom').oninput = function () { var v = this.value / 100; st.scale = fitScale() * Math.pow(v < 0 ? ZOOM_MIN : ZOOM_MAX, v); applyView(); };
+  $('sDetail').oninput = function () {
+    var m = MODE_SLIDER[st.mode]; if (!m) return;
+    st[m.key] = +this.value; $('oDetail').textContent = this.value; renderSoon();
+  };
+  $('inks').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    st.ink = b.dataset.ink; syncDetail(); applyView(); render();
+  });
   $('sLight').oninput = function () { st.light = +this.value; $('oLight').textContent = this.value; renderSoon(); };
   $('bRot').onclick = function () { st.rot = (Math.round(st.rot / (Math.PI / 2)) + 1) * Math.PI / 2; applyView(); };
   $('bFlip').onclick = function () { st.flip = !st.flip; this.classList.toggle('on', st.flip); applyView(); };
