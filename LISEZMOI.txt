@@ -46,6 +46,15 @@ GRAND DESSIN : RECALER SUR CE QUI EST DEJA DESSINE
     le telephone s'eloigne ou se rapproche de la feuille.
   - "Voir l'analyse du recalage" : montre les traits reconnus (vert = sur le modele,
     orange = hors modele, rouge = recalage refuse).
+  - "Ajuster" (en bas, en mode Dessiner) : faites glisser ou tournez l'image au doigt
+    sans quitter le mode Dessiner. Rapprochez-la de votre dessin : en relachant le doigt,
+    elle s'aimante toute seule sur vos traits (desactivable dans les reglages).
+    Touchez "Termine" pour reverrouiller l'image.
+  - Fleche "Annuler" : apparait quelques secondes apres un recalage ; elle remet
+    l'image a sa position d'avant si le recalage s'est trompe.
+  - Tres fort zoom sur un motif repetitif (briques, carrelage...) : le recalage seul
+    peut hesiter entre deux rangees et refuse alors. Rapprochez l'image avec "Ajuster"
+    a moins d'une demi-rangee pres : l'aimantation fait le reste.
   Conseils : il faut quelques traits varies visibles a l'ecran (pas une seule ligne
   droite) ; la main peut rester dans le champ. Si le calage n'est pas sur,
   l'application garde la position et affiche "Calage incertain".

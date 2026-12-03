@@ -136,15 +136,21 @@
     display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px;
   }
   #bView svg { width: 20px; height: 20px; }
-  #bRegLock {
+  #lockBar {
     position: fixed; z-index: 30; left: 50%; transform: translateX(-50%);
-    bottom: calc(18px + env(safe-area-inset-bottom));
-    height: 52px; padding: 0 20px; border-radius: 26px; background: var(--bg); border: 1px solid var(--line);
-    display: none; align-items: center; gap: 8px; font-weight: 600; opacity: .85;
+    bottom: calc(18px + env(safe-area-inset-bottom)); display: none; gap: 10px;
   }
-  #bRegLock svg { width: 22px; height: 22px; }
+  body.locked.has-img #lockBar { display: flex; }
+  #lockBar button, #bUndo {
+    height: 52px; padding: 0 16px; border-radius: 26px; background: var(--bg); border: 1px solid var(--line);
+    display: inline-flex; align-items: center; gap: 7px; font-weight: 600; opacity: .88; white-space: nowrap;
+  }
+  #lockBar svg { width: 22px; height: 22px; }
+  #lockBar button.on { background: var(--accent); color: var(--accent-txt); opacity: 1; }
   #bRegLock.busy, #bReg.busy { opacity: .5; }
-  body.locked.has-img #bRegLock { display: inline-flex; }
+  #bUndo { position: fixed; z-index: 31; left: 50%; transform: translateX(-50%); top: calc(176px + env(safe-area-inset-top)); height: 44px; }
+  body.locked #bUndo { display: none !important; }
+  .hide { display: none !important; }
   body.locked #bView { top: calc(12px + env(safe-area-inset-top)); height: 48px; border-radius: 24px; opacity: .75; }
   body.locked .bar { display: none; }
   #toast {
@@ -255,6 +261,7 @@
     <button class="ib" id="bReg">⌖ Recaler</button>
     <button class="ib wide" id="bAuto">Recalage auto : non</button>
     <button class="ib full" id="bScale">Taille au recalage : fixe</button>
+    <button class="ib full" id="bMagnet">Aimantation après ✋ Ajuster : oui</button>
     <button class="ib full" id="bAna">Voir l'analyse du recalage</button>
   </div>
   </div>
@@ -270,10 +277,15 @@
   </div>
 </div>
 
-<button id="bRegLock" aria-label="Recaler l'image sur le dessin">
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg>
-  <span id="tRegLock">Recaler</span>
-</button>
+<div id="lockBar">
+  <button id="bUndoLock" class="hide" aria-label="Annuler le dernier recalage">↶</button>
+  <button id="bRegLock" aria-label="Recaler l'image sur le dessin">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg>
+    <span id="tRegLock">Recaler</span>
+  </button>
+  <button id="bAdjust" aria-label="Ajuster l'image à la main">✋ Ajuster</button>
+</div>
+<button id="bUndo" class="hide">↶ Annuler le recalage</button>
 <button id="unlock" aria-label="Déverrouiller">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/></svg>
   Déverrouiller
@@ -299,11 +311,11 @@
     loaded: false, mode: 'color', opacity: 0.5, contrast: 50, detail: 50, light: 0, invert: false,
     levels: 4, thresh: 50, ink: '#000000',
     tx: 0, ty: 0, scale: 1, rot: 0, flip: false, grid: false, locked: false,
-    facing: 'environment', torch: false, focusLock: false, focusDist: null, autoReg: false, analysis: false, regScale: false, panelMore: false,
+    facing: 'environment', torch: false, focusLock: false, focusDist: null, adjust: false, magnet: true, autoReg: false, analysis: false, regScale: false, panelMore: false,
     view: 'both'                               // 'both' = superposé, 'cam' = caméra seule, 'img' = image seule
   };
   var SAVED = ['mode', 'opacity', 'contrast', 'detail', 'light', 'invert', 'levels', 'thresh', 'ink', 'tx', 'ty', 'scale', 'rot', 'flip', 'grid',
-               'facing', 'focusLock', 'focusDist', 'autoReg', 'regScale', 'panelMore'];
+               'facing', 'focusLock', 'focusDist', 'autoReg', 'regScale', 'panelMore', 'magnet'];
 
   /* ---------- Mémoire (réglages + dernière image) ---------- */
   var KEY = 'ardessin.reglages', saveT = 0;
@@ -318,6 +330,7 @@
     if (o) { hadSaved = true; SAVED.forEach(function (k) { if (k in o && (typeof o[k] === typeof st[k] || k === 'focusDist')) st[k] = o[k]; }); }
   } catch (_) {}
   window.addEventListener('pagehide', saveNow);
+  try { localStorage.removeItem('ardessin.zones'); } catch (_) {}
   function db(mode, fn) {                       // petit stockage clé/valeur IndexedDB pour l'image
     return new Promise(function (ok, ko) {
       var rq = indexedDB.open('ardessin', 1);
@@ -475,7 +488,7 @@
       c.fillStyle = '#fff'; c.fillRect(0, 0, src.width, src.height);   // fond blanc pour les PNG transparents
       c.drawImage(bmp, 0, 0, src.width, src.height);
       if (bmp.close) bmp.close();
-      gray = sketch = graySoft = grayStencil = null; regModel = null; st.loaded = true; document.body.classList.add('has-img');
+      gray = sketch = graySoft = grayStencil = null; regFeat = null; levelCache = {}; st.loaded = true; document.body.classList.add('has-img');
       view.width = src.width; view.height = src.height; view.style.display = 'block';
       $('welcome').classList.add('hidden'); panel.classList.remove('hidden'); $('bView').classList.remove('hidden');
       if (restored) applyView(); else resetView();
@@ -639,13 +652,13 @@
              d: Math.hypot(b.x - a.x, b.y - a.y) || 1, a: Math.atan2(b.y - a.y, b.x - a.x) };
   }
   stage.addEventListener('pointerdown', function (e) {
-    if (st.locked || !st.loaded) return;
+    if ((st.locked && !st.adjust) || !st.loaded) return;
     try { stage.setPointerCapture(e.pointerId); } catch (_) {}
     pts[e.pointerId] = { x: e.clientX, y: e.clientY }; prev = gesture();
     fadeMenus(true);
   });
   stage.addEventListener('pointermove', function (e) {
-    if (!pts[e.pointerId] || st.locked) return;
+    if (!pts[e.pointerId] || (st.locked && !st.adjust)) return;
     pts[e.pointerId] = { x: e.clientX, y: e.clientY };
     var g = gesture();
     if (!g || !prev || g.n !== prev.n) { prev = g; return; }
@@ -657,7 +670,12 @@
     }
     st.tx = g.x + vx; st.ty = g.y + vy; prev = g; applyView();
   });
-  function up(e) { delete pts[e.pointerId]; prev = gesture(); if (!Object.keys(pts).length) fadeMenus(false); }
+  function up(e) {
+    delete pts[e.pointerId]; prev = gesture();
+    if (Object.keys(pts).length) return;
+    fadeMenus(false);
+    if (st.locked && st.adjust && st.magnet) setTimeout(function () { recaler(true, true); }, 120);   // aimantation
+  }
   var fadeT = 0;
   function fadeMenus(on) {                         // menus effacés pendant le geste, de retour juste après
     clearTimeout(fadeT);
@@ -666,7 +684,7 @@
   }
   stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
   stage.addEventListener('wheel', function (e) {          // molette (test sur ordinateur)
-    if (st.locked || !st.loaded) return;
+    if ((st.locked && !st.adjust) || !st.loaded) return;
     e.preventDefault(); st.scale = clampScale(st.scale * (e.deltaY < 0 ? 1.08 : 1 / 1.08)); applyView();
     fadeMenus(true); fadeMenus(false);
   }, { passive: false });
@@ -697,6 +715,7 @@
     $('bMore').setAttribute('aria-expanded', st.panelMore);
     $('bAuto').classList.toggle('on', st.autoReg);
     $('bScale').textContent = 'Taille au recalage : ' + (st.regScale ? 'libre' : 'fixe');
+    $('bMagnet').textContent = 'Aimantation après ✋ Ajuster : ' + (st.magnet ? 'oui' : 'non'); $('bMagnet').classList.toggle('on', st.magnet);
     $('bScale').classList.toggle('on', st.regScale);
     $('bAuto').textContent = 'Recalage auto : ' + (st.autoReg ? 'oui' : 'non');
     $('tRegLock').textContent = st.autoReg ? 'Recaler · auto' : 'Recaler';
@@ -743,7 +762,7 @@
      correspondre qu'à un contour horizontal. On cherche la position / rotation / taille du
      modèle qui les superpose le mieux. Les zones sans direction nette (textures, grain du
      papier, bord flou d'une main) sont ignorées. */
-  var regModel = null, regBusy = false;
+  var regFeat = null, regBusy = false, levelCache = {};
   var TAU_C = 4, TAU_F = 6, TAU_P = 8, MIN_PTS = 60, NB = 8, PI = Math.PI;
 
   function distMap(mask, w, h, cap) {             // distance (en cases) au trait le plus proche
@@ -794,13 +813,45 @@
   }
   function binOf(t) { t = t % PI; if (t < 0) t += PI; return Math.round(t * NB / PI) % NB; }
 
-  // Carte de distances par direction, à une résolution donnée (long = côté le plus long, en cases)
-  function buildLevel(mask, bins, W, H, long, cap, asBytes) {
-    var k = Math.max(W, H) / long, gw = Math.max(1, Math.ceil(W / k)), gh = Math.max(1, Math.ceil(H / k));
+  // Traits du modèle (calculés une fois par image) : nettement plus sombres que leur voisinage ET
+  // de direction nette. Seuil relevé si besoin pour ne garder que 10 % de l'image (photos chargées).
+  function getRegFeat() {
+    if (regFeat) return regFeat;
+    var W = src.width, H = src.height, sk = getSketch(), i;
+    var O = orientation(getGray(), W, H, 1, Math.max(2, Math.round(Math.max(W, H) / 350)));
+    var hist = new Uint32Array(256);
+    for (i = 0; i < sk.length; i++) if (O.coh[i] > 0.4 && sk[i] > 0.06) hist[Math.min(255, sk[i] * 255 | 0)]++;
+    var thr = 255, acc = 0;
+    while (thr > 15 && acc + hist[thr] < W * H * 0.10) acc += hist[thr--];
+    var t = Math.max(0.08, thr / 255), mask = new Uint8Array(W * H), bins = new Uint8Array(W * H), n = 0;
+    for (i = 0; i < sk.length; i++) if (O.coh[i] > 0.4 && sk[i] >= t) { mask[i] = 1; bins[i] = binOf(O.th[i]); n++; }
+    regFeat = { W: W, H: H, mask: mask, bins: bins, n: n };
+    return regFeat;
+  }
+
+  // Zone du modèle à examiner : autour de la position actuelle, assez grande pour un déplacement
+  // d'environ un écran. Bornes arrondies pour réutiliser les calculs d'un recalage à l'autre.
+  function regionAround(cx, cy, s, f) {
+    var R = f * Math.max(stage.clientWidth, stage.clientHeight) / s, Q = 64;
+    var x0 = Math.max(0, Math.floor((cx - R) / Q) * Q), y0 = Math.max(0, Math.floor((cy - R) / Q) * Q);
+    var x1 = Math.min(src.width, Math.ceil((cx + R) / Q) * Q), y1 = Math.min(src.height, Math.ceil((cy + R) / Q) * Q);
+    if (x1 - x0 < 16) { x0 = Math.max(0, x0 - 64); x1 = Math.min(src.width, x1 + 64); }
+    if (y1 - y0 < 16) { y0 = Math.max(0, y0 - 64); y1 = Math.min(src.height, y1 + 64); }
+    return { x0: x0, y0: y0, x1: x1, y1: y1 };
+  }
+  // Carte de distances par direction sur une zone du modèle, avec des cases de k px du modèle
+  function getLevel(reg, k, cap, asBytes) {
+    k = Math.max(1, k);
+    var key = [reg.x0, reg.y0, reg.x1, reg.y1, k.toFixed(2), cap, asBytes ? 1 : 0].join();
+    if (levelCache[key]) return levelCache[key];
+    var F = getRegFeat(), W = F.W, gw = Math.max(1, Math.ceil((reg.x1 - reg.x0) / k)), gh = Math.max(1, Math.ceil((reg.y1 - reg.y0) / k));
     var m = new Uint8Array(gw * gh), x, y, b, i;
-    for (y = 0; y < H; y++) {
-      var row = Math.min(gh - 1, Math.floor(y / k)) * gw, o = y * W;
-      for (x = 0; x < W; x++) if (mask[o + x]) m[row + Math.min(gw - 1, Math.floor(x / k))] |= 1 << bins[o + x];
+    for (y = reg.y0; y < reg.y1; y++) {
+      var row = Math.min(gh - 1, Math.floor((y - reg.y0) / k)) * gw, o = y * W;
+      for (x = reg.x0; x < reg.x1; x++) {
+        if (!F.mask[o + x]) continue;
+        m[row + Math.min(gw - 1, Math.floor((x - reg.x0) / k))] |= 1 << F.bins[o + x];
+      }
     }
     var dto = [], near = 0, sub = new Uint8Array(gw * gh);
     for (b = 0; b < NB; b++) {                          // tolérance : direction ± 1 cran (± 34°)
@@ -811,28 +862,17 @@
       if (asBytes) { var q = new Uint8Array(d.length); for (i = 0; i < d.length; i++) q[i] = Math.round(d[i] * 25); dto.push(q); }
       else dto.push(d);
     }
-    return { k: k, w: gw, h: gh, dto: dto, scale: asBytes ? 1 / 25 : 1, cover: near / (NB * gw * gh) };
+    var keys = Object.keys(levelCache); if (keys.length > 8) levelCache = {};
+    return (levelCache[key] = { k: k, ox: reg.x0, oy: reg.y0, w: gw, h: gh, dto: dto, scale: asBytes ? 1 / 25 : 1, cover: near / (NB * gw * gh) });
   }
-  function getRegModel() {
-    if (regModel) return regModel;
-    var W = src.width, H = src.height, sk = getSketch(), i;
-    var O = orientation(getGray(), W, H, 1, Math.max(2, Math.round(Math.max(W, H) / 350)));
-    // Traits du modèle : nettement plus sombres que leur voisinage ET de direction nette.
-    // Seuil relevé si besoin pour ne garder que 10 % de l'image au maximum (photos très chargées).
-    var hist = new Uint32Array(256), tot = 0;
-    for (i = 0; i < sk.length; i++) if (O.coh[i] > 0.4 && sk[i] > 0.06) { hist[Math.min(255, sk[i] * 255 | 0)]++; tot++; }
-    var thr = 255, acc = 0;
-    while (thr > 15 && acc + hist[thr] < W * H * 0.10) acc += hist[thr--];
-    var t = Math.max(0.08, thr / 255), mask = new Uint8Array(W * H), bins = new Uint8Array(W * H), n = 0;
-    for (i = 0; i < sk.length; i++) if (O.coh[i] > 0.4 && sk[i] >= t) { mask[i] = 1; bins[i] = binOf(O.th[i]); n++; }
-    regModel = {
-      n: n,
-      coarse: buildLevel(mask, bins, W, H, 128, TAU_C),
-      fine: buildLevel(mask, bins, W, H, 420, TAU_F),
-      precise: buildLevel(mask, bins, W, H, Math.min(900, Math.max(W, H)), TAU_P, true)
+  // Les trois finesses de recherche, proportionnelles au zoom (en px écran) et bornées en taille
+  function levelsFor(reg, s) {
+    var L = Math.max(reg.x1 - reg.x0, reg.y1 - reg.y0);
+    return {
+      coarse: getLevel(reg, Math.max(7 / s, L / 180), TAU_C, false),
+      fine: getLevel(reg, Math.max(2 / s, L / 500), TAU_F, false),
+      precise: getLevel(reg, Math.max(0.8 / s, L / 1000), TAU_P, true)
     };
-    regModel.cover = regModel.fine.cover;   // score qu'obtiendraient des points tirés au hasard
-    return regModel;
   }
 
   // Points de trait vus par la caméra : [x, y, direction] en pixels écran relatifs au centre
@@ -873,14 +913,14 @@
 
   // Coût : somme des distances tronquées au trait de même direction ; p = [ox, oy, rot, échelle]
   // où (ox, oy) est le point du modèle (px) sous le centre de l'écran
-  function fineCost(p, P, lev, fs) {
+  function fineCost(p, P, lev, fs, mark) {
     var c = Math.cos(p[2]), sn = Math.sin(p[2]), isx = 1 / (fs * p[3]), isy = 1 / p[3];
     var k = lev.k, w = lev.w, h = lev.h, dto = lev.dto, cost = 0, inl = 0;
     for (var i = 0; i < P.length; i += 3) {
-      var qx = P[i], qy = P[i + 1];
-      var x = Math.floor((p[0] + (c * qx + sn * qy) * isx) / k), y = Math.floor((p[1] + (-sn * qx + c * qy) * isy) / k);
+      var qx = P[i], qy = P[i + 1], mx = p[0] + (c * qx + sn * qy) * isx, my = p[1] + (-sn * qx + c * qy) * isy;
+      var x = Math.floor((mx - lev.ox) / k), y = Math.floor((my - lev.oy) / k);
       var v = (x < 0 || y < 0 || x >= w || y >= h) ? TAU_F : dto[binOf(modelAngle(P[i + 2], p[2], fs))][y * w + x];
-      cost += v; if (v <= 1.5) inl++;
+      cost += v; if (v <= 1.5) { inl++; if (mark) mark(mx, my, i); }
     }
     return { cost: cost, inl: inl };
   }
@@ -889,7 +929,7 @@
     var ik = 1 / lev.k, w = lev.w, h = lev.h, sc = lev.scale, cost = 0;
     for (var i = 0; i < P.length; i += 3) {
       var qx = P[i], qy = P[i + 1];
-      var fx = (p[0] + (c * qx + sn * qy) * isx) * ik - 0.5, fy = (p[1] + (-sn * qx + c * qy) * isy) * ik - 0.5;
+      var fx = (p[0] + (c * qx + sn * qy) * isx - lev.ox) * ik - 0.5, fy = (p[1] + (-sn * qx + c * qy) * isy - lev.oy) * ik - 0.5;
       var x = Math.floor(fx), y = Math.floor(fy);
       if (x < 0 || y < 0 || x >= w - 1 || y >= h - 1) { cost += TAU_P; continue; }
       var dt = lev.dto[binOf(modelAngle(P[i + 2], p[2], fs))], ax = fx - x, ay = fy - y, j = y * w + x;
@@ -914,27 +954,33 @@
     var c = Math.cos(st.rot), sn = Math.sin(st.rot), qx = -st.tx, qy = -st.ty;
     return [src.width / 2 + (c * qx + sn * qy) / (fs * st.scale), src.height / 2 + (-sn * qx + c * qy) / st.scale];
   }
-
-  function register(P) {
-    var M = getRegModel(), fs = st.flip ? -1 : 1, lc = M.coarse, nAll = P.length / 3;
-    var cur = centerToModel(fs), curG = [cur[0] / lc.k, cur[1] / lc.k];
+  function register(P, opt) {
+    opt = opt || {};
+    var fs = st.flip ? -1 : 1, nAll = P.length / 3, s0 = st.scale;
+    var cur = centerToModel(fs), reg = regionAround(cur[0], cur[1], s0, 1.6);
+    var Lv = levelsFor(reg, s0), lc = Lv.coarse, lf = Lv.fine, lp = Lv.precise;
     var n = Math.min(nAll, 300);                    // la recherche grossière se contente de 300 points
-    var pad = Math.round(Math.max(lc.w, lc.h) * 0.25), keep = 40, list = [], worst = Infinity;
+    // positions possibles du centre de l'écran : environ un écran autour de la position actuelle
+    var O = (opt.win || Math.max(stage.clientWidth, stage.clientHeight)) / s0;
+    var gx0 = Math.floor((Math.max(reg.x0 - O * 0.25, cur[0] - O) - lc.ox) / lc.k), gx1 = Math.ceil((Math.min(reg.x1 + O * 0.25, cur[0] + O) - lc.ox) / lc.k);
+    var gy0 = Math.floor((Math.max(reg.y0 - O * 0.25, cur[1] - O) - lc.oy) / lc.k), gy1 = Math.ceil((Math.min(reg.y1 + O * 0.25, cur[1] + O) - lc.oy) / lc.k);
+    var curG = [(cur[0] - lc.ox) / lc.k, (cur[1] - lc.oy) / lc.k], prior = 0.0075 * lc.k * s0;   // ~0,0075 par px écran
+    var keep = 40, list = [], worst = Infinity;
     var ux = new Int32Array(n), uy = new Int32Array(n), ub = [];
-    // 1) recherche globale grossière : toutes les positions, quelques rotations et tailles
-    var DR = [0, -4, 4, -8, 8, -12, 12], DS = st.regScale ? [1, 0.9, 1.1] : [1], ND = st.regScale ? 4 : 3, s0 = st.scale;
+    var DR = opt.rots || [0, -4, 4, -8, 8, -12, 12], DS = st.regScale && !opt.win ? [1, 0.9, 1.1] : [1], ND = st.regScale ? 4 : 3;
     // taille libre : changer de taille « coûte » un peu, pour ne la changer que si ça colle nettement mieux
     function withPrior(fn) { return function (t) { var r = fn(t); r.cost += 3 * nAll * Math.abs(Math.log(t[3] / s0)); return r; }; }
+    // 1) recherche grossière : toutes les positions proches, quelques rotations (et tailles)
     for (var a = 0; a < DR.length; a++) for (var b = 0; b < DS.length; b++) {
-      var r = st.rot + DR[a] * PI / 180, s = st.scale * DS[b], c = Math.cos(r), sn = Math.sin(r), i;
+      var r = st.rot + DR[a] * PI / 180, s = s0 * DS[b], c = Math.cos(r), sn = Math.sin(r), i;
       for (i = 0; i < n; i++) {
         var qx = P[3 * i], qy = P[3 * i + 1];
         ux[i] = Math.round((c * qx + sn * qy) / (fs * s) / lc.k); uy[i] = Math.round((-sn * qx + c * qy) / s / lc.k);
         ub[i] = lc.dto[binOf(modelAngle(P[3 * i + 2], r, fs))];
       }
       var base = (a ? 1 : 0) + (b ? 1 : 0), w = lc.w, h = lc.h;
-      for (var oy = -pad; oy < h + pad; oy++) for (var ox = -pad; ox < w + pad; ox++) {
-        var cost = base + 0.05 * Math.hypot(ox - curG[0], oy - curG[1]);
+      for (var oy = gy0; oy <= gy1; oy++) for (var ox = gx0; ox <= gx1; ox++) {
+        var cost = base + prior * Math.hypot(ox - curG[0], oy - curG[1]);
         for (i = 0; i < n && cost < worst; i++) {
           var x = ux[i] + ox, y = uy[i] + oy;
           cost += (x < 0 || y < 0 || x >= w || y >= h) ? TAU_C : ub[i][y * w + x];
@@ -950,12 +996,13 @@
       var L = list[q], dup = cands.some(function (o) { return Math.hypot(o.ox - L.ox, o.oy - L.oy) < 3; });
       if (!dup) cands.push(L);
     }
-    // 2) affinage fin de chaque candidat (recherche par motifs)
-    var lf = M.fine, best = null, refined = [];
+    // 2) affinage de chaque candidat (recherche par motifs)
+    var best = null, refined = [];
     cands.push({ cur: true });
     cands.forEach(function (C) {
-      var p = C.cur ? [cur[0], cur[1], st.rot, st.scale] : [(C.ox + 0.5) * lc.k, (C.oy + 0.5) * lc.k, C.r, C.s];
-      var R = patternSearch(p, [lc.k, lc.k, 2 * PI / 180, 0.04], lf.k * 0.25,
+      var p = C.cur ? [cur[0], cur[1], st.rot, s0] : [lc.ox + (C.ox + 0.5) * lc.k, lc.oy + (C.oy + 0.5) * lc.k, C.r, C.s];
+      var st0 = opt.trustNear ? [lf.k * 1.5, lf.k * 1.5, 0.75 * PI / 180, 0.01] : [lc.k, lc.k, 2 * PI / 180, 0.04];
+      var R = patternSearch(p, st0, lf.k * 0.25,
                             withPrior(function (t) { return fineCost(t, P, lf, fs); }), ND);
       refined.push({ p: R.p, cost: R.f.cost, inl: R.f.inl });
       if (!best || R.f.cost < best.f.cost) best = { p: R.p, f: R.f, cur: !!C.cur };
@@ -975,23 +1022,24 @@
     }
     // Ambigu seulement si une position vraiment différente (> 25 px à l'écran) explique
     // presque autant de traits que la meilleure
-    var ambiguous = refined.some(function (o) {
-      return o.inl >= 0.9 * best.f.inl && screenGap(o.p, best.p) > 25;
-    });
+    // (aimantation : pas de contrôle, c'est l'utilisateur qui a indiqué la zone en posant l'image)
+    var ambiguous = !opt.trustNear && refined.some(function (o) { return o.inl >= 0.9 * best.f.inl && screenGap(o.p, best.p) > 25; });
     // 3) finition sous-pixel sur la carte la plus précise
-    var lp = M.precise;
-    var F = patternSearch(best.p, [lf.k, lf.k, 0.5 * PI / 180, 0.01], lp.k * 0.05,
+    var F = patternSearch(best.p, opt.trustNear ? [lp.k, lp.k, 0.25 * PI / 180, 0.005] : [lf.k, lf.k, 0.5 * PI / 180, 0.01], lp.k * 0.05,
                           withPrior(function (t) { return preciseCost(t, P, lp, fs); }), ND);
     var fin = fineCost(F.p, P, lf, fs);
-    return { p: F.p, inl: fin.inl / nAll, n: nAll, cur: best.cur, ambiguous: ambiguous, cover: M.cover };
+    var shift = screenGap(F.p, [cur[0], cur[1], st.rot, s0]);   // déplacement à l'écran par rapport à la position actuelle
+    return { p: F.p, inl: fin.inl / nAll, n: nAll, cur: best.cur, ambiguous: ambiguous, cover: lf.cover, shift: shift,
+             reg: reg };
   }
 
-  function recaler(auto) {
+  function recaler(auto, snap) {
     if (regBusy || !st.loaded) return;
     if (st.view === 'img') { if (!auto) toast('Recalage impossible en vue « Image seule »'); return; }
-    if (getRegModel().n < 200) { if (!auto) toast("Le modèle n'a pas assez de traits"); return; }
+    if (getRegFeat().n < 200) { if (!auto) toast("Le modèle n'a pas assez de traits"); return; }
+    if (!snap) { st.adjust = false; syncAdjust(); }
     regBusy = true; $('bReg').classList.add('busy'); $('bRegLock').classList.add('busy');
-    if (!auto) toast('Recalage…');
+    if (!auto && !snap) toast('Recalage…');
     setTimeout(function () {                        // laisse le message s'afficher avant le calcul
       var msg = null, t0 = performance.now();
       try {
@@ -999,23 +1047,28 @@
         if (!P) msg = 'Caméra pas prête';
         else if (P.length / 3 < MIN_PTS) { msg = 'Pas assez de traits dessinés à l’écran'; showAnalysis(P, null, false); }
         else {
-          var R = register(P), fs = st.flip ? -1 : 1;
-          var need = Math.max(auto ? 0.5 : 0.4, R.cover + (auto ? 0.35 : 0.3));
-          showAnalysis(P, R, R.inl >= need && !R.ambiguous);
-          if (R.ambiguous) msg = 'Calage incertain (plusieurs positions possibles) : position inchangée';
-          else if (R.inl < need) msg = 'Calage incertain : position inchangée';
-          if ((R.ambiguous || R.inl < need) && !st.regScale && !auto)
-            msg += '. Si le téléphone s’est éloigné ou rapproché, passez « Taille au recalage » en libre.';
-          else {
+          var R = register(P, snap ? { win: 35, rots: [0, -1.5, 1.5, -3, 3], trustNear: true } : null), fs = st.flip ? -1 : 1;
+          var strict = auto && !snap, need = Math.max(strict ? 0.5 : 0.4, R.cover + (strict ? 0.35 : 0.3));
+          var accepted = R.inl >= need && !R.ambiguous && (!snap || R.shift <= 40);
+          showAnalysis(P, R, accepted);
+          if (!accepted && snap) msg = null;           // aimantation ratée : l'image reste où on l'a posée
+          else if (!accepted) {
+            msg = R.ambiguous ? 'Calage incertain (plusieurs positions possibles) : position inchangée'
+                              : 'Calage incertain : position inchangée';
+            if (!auto) msg += R.ambiguous ? '. Motif répétitif : rapprochez l’image avec ✋ Ajuster, elle s’aimantera sur votre dessin.'
+                            : st.regScale ? '. Utilisez ✋ Ajuster : rapprochez l’image, elle s’aimantera sur votre dessin.'
+                            : '. Utilisez ✋ Ajuster, ou passez « Taille au recalage » en libre si le téléphone s’est éloigné ou rapproché.';
+          } else {
             var s = R.p[3], r = R.p[2], vx = src.width / 2 - R.p[0], vy = src.height / 2 - R.p[1];
             var Dx = fs * s * vx, Dy = s * vy, ntx = Math.cos(r) * Dx - Math.sin(r) * Dy, nty = Math.sin(r) * Dx + Math.cos(r) * Dy;
             var moved = Math.hypot(ntx - st.tx, nty - st.ty) > 2 || Math.abs(r - st.rot) > 0.004 || Math.abs(s / st.scale - 1) > 0.004;
             if (moved) {
+              undoPose = { tx: st.tx, ty: st.ty, rot: st.rot, scale: st.scale }; showUndo();
               view.style.transition = 'transform .3s ease-out';
               st.tx = ntx; st.ty = nty; st.rot = r; st.scale = s; applyView();
               setTimeout(function () { view.style.transition = ''; }, 350);
-              msg = 'Recalé ✓';
-            } else if (!auto) msg = 'Déjà bien calé ✓';
+              msg = snap ? 'Aimanté sur le dessin ✓' : 'Recalé ✓';
+            } else if (!auto && !snap) msg = 'Déjà bien calé ✓';
           }
         }
         window.__regLast = { ms: Math.round(performance.now() - t0), pts: P ? P.length / 3 : 0, res: R && { inl: R.inl, cur: R.cur } };
@@ -1032,16 +1085,11 @@
     var c = $('ana'), W = stage.clientWidth, H = stage.clientHeight, dpr = Math.min(2, window.devicePixelRatio || 1);
     c.width = W * dpr; c.height = H * dpr; c.style.display = 'block';
     var x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, H);
-    var lf = getRegModel().fine, fs = st.flip ? -1 : 1, p = R && R.p;
+    var fs = st.flip ? -1 : 1, p = R && R.p, on = {};
+    if (p && ok) fineCost(p, P, levelsFor(regionAround(p[0], p[1], p[3], 1.6), p[3]).fine, fs, function (mx, my, i) { on[i] = 1; });
     for (var i = 0; i < P.length; i += 3) {
-      var col = '#ff3b30';
-      if (p && ok) {
-        var co = Math.cos(p[2]), sn = Math.sin(p[2]), qx = P[i], qy = P[i + 1];
-        var gx = Math.floor((p[0] + (co * qx + sn * qy) / (fs * p[3])) / lf.k), gy = Math.floor((p[1] + (-sn * qx + co * qy) / p[3]) / lf.k);
-        var on = gx >= 0 && gy >= 0 && gx < lf.w && gy < lf.h && lf.dto[binOf(modelAngle(P[i + 2], p[2], fs))][gy * lf.w + gx] <= 1.5;
-        col = on ? '#30d158' : '#ff9f0a';
-      }
-      x.fillStyle = col; x.fillRect(P[i] + W / 2 - 2, P[i + 1] + H / 2 - 2, 4, 4);
+      x.fillStyle = !(p && ok) ? '#ff3b30' : on[i] ? '#30d158' : '#ff9f0a';
+      x.fillRect(P[i] + W / 2 - 2, P[i + 1] + H / 2 - 2, 4, 4);
     }
     x.font = '600 13px system-ui'; x.fillStyle = '#fff'; x.strokeStyle = '#000'; x.lineWidth = 3;
     var t = (P.length / 3) + ' points' + (R ? ' · ' + Math.round(R.inl * 100) + ' % sur le modèle (hasard : ' + Math.round(R.cover * 100) + ' %)' + (R.ambiguous ? ' · ambigu' : '') : '');
@@ -1059,6 +1107,7 @@
     activeRow.classList.remove('active'); activeRow = null; document.body.classList.remove('sliding');
   }
   document.addEventListener('pointerup', endSlide); document.addEventListener('pointercancel', endSlide);
+  $('bMagnet').onclick = function () { st.magnet = !st.magnet; syncUI(); save(); };
   $('bScale').onclick = function () {
     st.regScale = !st.regScale; syncUI(); save();
     toast(st.regScale ? 'Le recalage peut aussi changer la taille (téléphone qui s’éloigne ou se rapproche)'
@@ -1128,7 +1177,7 @@
     // outil de test : coût fin d'un placement donné, sur les traits vus par la caméra
     costOf: function (S) { var fs = S.flip ? -1 : 1, c = Math.cos(S.rot), sn = Math.sin(S.rot), qx = -S.tx, qy = -S.ty;
       var p = [src.width / 2 + (c * qx + sn * qy) / (fs * S.scale), src.height / 2 + (-sn * qx + c * qy) / S.scale, S.rot, S.scale];
-      var P = cameraPoints(400), f = fineCost(p, P, getRegModel().fine, fs); return { cost: f.cost, inl: f.inl / (P.length / 3) }; } };
+      var P = cameraPoints(400), f = fineCost(p, P, levelsFor(regionAround(p[0], p[1], p[3], 1.6), p[3]).fine, fs); return { cost: f.cost, inl: f.inl / (P.length / 3) }; } };
 
   /* ---------- Mode dessin (verrouillage) ---------- */
   $('bLock').onclick = function () {
@@ -1136,7 +1185,28 @@
     st.locked = true; pts = {}; prev = null; document.body.classList.add('locked');
     toast('Image verrouillée — vous pouvez dessiner');
   };
-  $('unlock').onclick = function () { st.locked = false; document.body.classList.remove('locked'); };
+  $('unlock').onclick = function () { st.locked = false; st.adjust = false; syncAdjust(); document.body.classList.remove('locked'); };
+
+  /* ---------- Ajuster à la main (sans quitter le mode Dessiner) / Annuler un recalage ---------- */
+  function syncAdjust() { $('bAdjust').classList.toggle('on', !!st.adjust); $('bAdjust').textContent = st.adjust ? '✋ Terminé' : '✋ Ajuster'; }
+  $('bAdjust').onclick = function () {
+    st.adjust = !st.adjust; syncAdjust();
+    toast(st.adjust ? 'Rapprochez l’image de votre dessin : en relâchant, elle s’aimante sur vos traits. Touchez « Terminé » à la fin.' : 'Image verrouillée');
+  };
+  var undoPose = null, undoT = 0;
+  function showUndo() {
+    $('bUndo').classList.remove('hide'); $('bUndoLock').classList.remove('hide');
+    clearTimeout(undoT); undoT = setTimeout(hideUndo, 12000);
+  }
+  function hideUndo() { $('bUndo').classList.add('hide'); $('bUndoLock').classList.add('hide'); }
+  $('bUndo').onclick = $('bUndoLock').onclick = function () {
+    if (!undoPose) return;
+    view.style.transition = 'transform .3s ease-out';
+    Object.assign(st, undoPose); undoPose = null; applyView();
+    setTimeout(function () { view.style.transition = ''; }, 350);
+    hideUndo(); toast('Recalage annulé');
+  };
+
 
   window.addEventListener('resize', applyView);
   syncUI(); applyView(); startCam();
